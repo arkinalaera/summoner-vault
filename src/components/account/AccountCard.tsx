@@ -1,5 +1,5 @@
 import { Account } from "@/types/account";
-import { Button } from "./ui/button";
+import { Button } from "../ui/button";
 import { Clipboard, Edit2, Trash2, RefreshCw, ChevronDown, ChevronUp, GripVertical, Clock, LogIn } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";

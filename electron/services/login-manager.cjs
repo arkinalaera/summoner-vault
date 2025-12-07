@@ -16,10 +16,12 @@ const PROCESS_NAMES = [
 ];
 
 const LOCKFILE_NAME = "lockfile";
-const LOCAL_RESOURCES_DIR = path.join(__dirname, "resources");
+// Root directory is two levels up from electron/services/
+const ROOT_DIR = path.join(__dirname, "..", "..");
+const LOCAL_RESOURCES_DIR = path.join(ROOT_DIR, "resources");
 const DEFAULT_RESOURCES_DIR = fs.existsSync(LOCAL_RESOURCES_DIR)
   ? LOCAL_RESOURCES_DIR
-  : path.join(process.resourcesPath || __dirname, "resources");
+  : path.join(process.resourcesPath || ROOT_DIR, "resources");
 const FOCUS_TEMPLATE = "riot-login-username.png";
 const WINDOW_POLL_TIMEOUT_MS = 90_000;
 const WINDOW_POLL_INTERVAL_MS = 1_000;
@@ -29,7 +31,7 @@ const FOCUS_DETECTION_TIMEOUT_MS = 6000;
 if (fs.existsSync(DEFAULT_RESOURCES_DIR)) {
   screen.config.resourceDirectory = DEFAULT_RESOURCES_DIR;
 } else {
-  console.warn("[LoginManager] Aucun dossier resources détecté, désactivation de la validation visuelle.");
+  console.warn("[LoginManager] No resources folder detected, visual validation disabled.");
 }
 
 class LoginManager {

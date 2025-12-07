@@ -1,8 +1,8 @@
 ﻿import { useState, useEffect, useCallback, useMemo } from "react";
 import { Account, RankTier, Region } from "@/types/account";
 import { storage } from "@/lib/storage";
-import { AccountCard } from "@/components/AccountCard";
-import { AccountDialog } from "@/components/AccountDialog";
+import { AccountCard } from "@/components/account/AccountCard";
+import { AccountDialog } from "@/components/account/AccountDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -39,7 +39,7 @@ import chestIcon from "/resources/chest.ico";
 import { useToast } from "@/hooks/use-toast";
 import { Link } from "react-router-dom";
 import { getChampions, getChampionById } from "@/lib/ddragon";
-import { OnboardingGuide } from "@/components/OnboardingGuide";
+import { OnboardingGuide } from "@/components/common/OnboardingGuide";
 
 const Index = () => {
   const [accounts, setAccounts] = useState<Account[]>([]);

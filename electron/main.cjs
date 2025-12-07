@@ -1,13 +1,13 @@
-// electron-main.cjs
+// electron/main.cjs
 const { app, BrowserWindow, ipcMain, dialog, Menu, Tray } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const http = require("http");
 const handler = require("serve-handler");
-const { LoginManager } = require("./login-manager.cjs");
-const { ReadyCheckService } = require("./ready-check-service.cjs");
-const { ChampionSelectService } = require("./champion-select-service.cjs");
-const { encryptAccount, decryptAccount } = require("./encryption.cjs");
+const { LoginManager } = require("./services/login-manager.cjs");
+const { ReadyCheckService } = require("./services/ready-check.cjs");
+const { ChampionSelectService } = require("./services/champion-select.cjs");
+const { encryptAccount, decryptAccount } = require("./utils/encryption.cjs");
 
 let mainWindow;
 let tray;
@@ -42,6 +42,9 @@ if (!gotTheLock) {
   });
 }
 
+// Root directory is one level up from electron/
+const rootDir = path.join(__dirname, "..");
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1600,
@@ -50,7 +53,7 @@ function createWindow() {
     minHeight: 700,
     backgroundColor: "#050816",
     title: "LoL Account Manager",
-    icon: path.join(__dirname, "resources", "favicon.ico"),
+    icon: path.join(rootDir, "resources", "favicon.ico"),
     autoHideMenuBar: true,
     webPreferences: {
       nodeIntegration: false,
@@ -59,15 +62,15 @@ function createWindow() {
     },
   });
 
-  // Supprimer complètement la barre de menu
+  // Remove menu bar completely
   Menu.setApplicationMenu(null);
 
   if (isDev) {
-    // DEV : Vite sur port 8080
+    // DEV: Vite on port 8080
     mainWindow.loadURL("http://localhost:8080");
   } else {
-    // PROD : serveur HTTP fixe sur 127.0.0.1:17321
-    const distPath = path.join(__dirname, "dist");
+    // PROD: Fixed HTTP server on 127.0.0.1:17321
+    const distPath = path.join(rootDir, "dist");
     const PROD_PORT = 17321;
 
     server = http.createServer((request, response) => {
@@ -96,12 +99,12 @@ function createWindow() {
 }
 
 function createTray() {
-  const iconPath = path.join(__dirname, "resources", "favicon.ico");
+  const iconPath = path.join(rootDir, "resources", "favicon.ico");
   tray = new Tray(iconPath);
 
   const contextMenu = Menu.buildFromTemplate([
     {
-      label: "Ouvrir",
+      label: "Open",
       click: () => {
         if (mainWindow) {
           mainWindow.show();
@@ -113,7 +116,7 @@ function createTray() {
       type: "separator",
     },
     {
-      label: "Quitter",
+      label: "Quit",
       click: () => {
         app.isQuitting = true;
         app.quit();

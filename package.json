@@ -1,9 +1,9 @@
 {
-  "name": "vite_react_shadcn_ts",
+  "name": "lol-account-manager",
   "private": true,
   "version": "1.2.0",
   "type": "module",
-  "main": "electron-main.cjs",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -11,7 +11,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "dev:desktop": "concurrently \"npm run dev\" \"npm run electron:dev\"",
-    "electron:dev": "wait-on http://localhost:8080 && electron electron-main.cjs",
+    "electron:dev": "wait-on http://localhost:8080 && electron electron/main.cjs",
     "build:desktop": "npm run build && electron-builder",
     "dev:renderer": "vite",
     "dev:electron": "electron .",
@@ -22,12 +22,7 @@
     "productName": "LoL Account Manager",
     "files": [
       "dist/**/*",
-      "electron-main.cjs",
-      "login-manager.cjs",
-      "ready-check-service.cjs",
-      "champion-select-service.cjs",
-      "preload.cjs",
-      "encryption.cjs",
+      "electron/**/*",
       "package.json",
       "resources/**/*"
     ],
