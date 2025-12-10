@@ -38,8 +38,9 @@ import { Plus, Search, Filter, Settings, LogOut, RefreshCw, Circle, Smartphone, 
 import chestIcon from "/resources/chest.ico";
 import { useToast } from "@/hooks/use-toast";
 import { Link } from "react-router-dom";
-import { getChampions, getChampionById } from "@/lib/ddragon";
+import { getChampionById } from "@/lib/ddragon";
 import { OnboardingGuide } from "@/components/common/OnboardingGuide";
+import { ChampionSelect } from "@/components/common/ChampionSelect";
 
 const Index = () => {
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -862,8 +863,7 @@ const Index = () => {
   };
 
   // Handler pour changer le champion à pick
-  const handlePickChampionChange = async (value: string) => {
-    const championId = value ? parseInt(value) : null;
+  const handlePickChampionChange = async (championId: number | null) => {
     const api = window.api;
 
     if (!api?.setChampionSelectSettings) return;
@@ -882,6 +882,11 @@ const Index = () => {
           title: "Pick champion set",
           description: `${champion?.name || "Champion"} will be automatically picked.`,
         });
+      } else {
+        toast({
+          title: "Pick champion cleared",
+          description: "No champion will be automatically picked.",
+        });
       }
     } catch (error) {
       console.error("Failed to set pick champion:", error);
@@ -889,8 +894,7 @@ const Index = () => {
   };
 
   // Handler pour changer le champion à ban
-  const handleBanChampionChange = async (value: string) => {
-    const championId = value ? parseInt(value) : null;
+  const handleBanChampionChange = async (championId: number | null) => {
     const api = window.api;
 
     if (!api?.setChampionSelectSettings) return;
@@ -908,6 +912,11 @@ const Index = () => {
         toast({
           title: "Ban champion set",
           description: `${champion?.name || "Champion"} will be automatically banned.`,
+        });
+      } else {
+        toast({
+          title: "Ban champion cleared",
+          description: "No champion will be automatically banned.",
         });
       }
     } catch (error) {
@@ -1097,40 +1106,20 @@ const Index = () => {
                 </label>
 
                 {/* Pick Champion Select */}
-                <Select
-                  value={pickChampionId?.toString() || ""}
+                <ChampionSelect
+                  value={pickChampionId}
                   onValueChange={handlePickChampionChange}
+                  placeholder="Pick..."
                   disabled={!autoPickBanEnabled}
-                >
-                  <SelectTrigger className="w-[140px]">
-                    <SelectValue placeholder="Pick..." />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-[300px]">
-                    {getChampions().map((champion) => (
-                      <SelectItem key={champion.id} value={champion.id.toString()}>
-                        {champion.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                />
 
                 {/* Ban Champion Select */}
-                <Select
-                  value={banChampionId?.toString() || ""}
+                <ChampionSelect
+                  value={banChampionId}
                   onValueChange={handleBanChampionChange}
+                  placeholder="Ban..."
                   disabled={!autoPickBanEnabled}
-                >
-                  <SelectTrigger className="w-[140px]">
-                    <SelectValue placeholder="Ban..." />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-[300px]">
-                    {getChampions().map((champion) => (
-                      <SelectItem key={champion.id} value={champion.id.toString()}>
-                        {champion.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                />
               </div>
 
               <div data-onboarding="availability" className="flex items-center gap-2 border-l border-border pl-4">
