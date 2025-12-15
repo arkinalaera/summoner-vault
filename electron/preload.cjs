@@ -22,6 +22,15 @@ const API_CHANNELS = {
   decayInfoGet: "lol:decay-info:get",
   decayInfoWithSummonerGet: "lol:decay-info-with-summoner:get",
   decayUpdate: "lol:decay-update",
+  backgroundGet: "app:background:get",
+  backgroundSet: "app:background:set",
+  // Accounts storage
+  accountsGet: "accounts:get",
+  accountsSave: "accounts:save",
+  accountsAdd: "accounts:add",
+  accountsUpdate: "accounts:update",
+  accountsDelete: "accounts:delete",
+  accountsMigrate: "accounts:migrate-from-localstorage",
 };
 
 contextBridge.exposeInMainWorld("api", {
@@ -135,5 +144,30 @@ contextBridge.exposeInMainWorld("api", {
     return () => {
       ipcRenderer.removeListener(API_CHANNELS.decayUpdate, listener);
     };
+  },
+  getBackground() {
+    return ipcRenderer.invoke(API_CHANNELS.backgroundGet);
+  },
+  setBackground(settings) {
+    return ipcRenderer.invoke(API_CHANNELS.backgroundSet, settings);
+  },
+  // Accounts storage API
+  getAccounts() {
+    return ipcRenderer.invoke(API_CHANNELS.accountsGet);
+  },
+  saveAccounts(accounts) {
+    return ipcRenderer.invoke(API_CHANNELS.accountsSave, accounts);
+  },
+  addAccount(account) {
+    return ipcRenderer.invoke(API_CHANNELS.accountsAdd, account);
+  },
+  updateAccount(account) {
+    return ipcRenderer.invoke(API_CHANNELS.accountsUpdate, account);
+  },
+  deleteAccount(accountId) {
+    return ipcRenderer.invoke(API_CHANNELS.accountsDelete, accountId);
+  },
+  migrateAccountsFromLocalStorage(accounts) {
+    return ipcRenderer.invoke(API_CHANNELS.accountsMigrate, accounts);
   },
 });

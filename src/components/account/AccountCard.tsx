@@ -276,6 +276,7 @@ export const AccountCard = memo(function AccountCard({
             type="button"
             size="sm"
             className="gap-2 bg-green-600 hover:bg-green-700 w-[140px]"
+            data-onboarding="auto-login"
             onClick={(e) => {
               e.stopPropagation();
               onLogin(account);

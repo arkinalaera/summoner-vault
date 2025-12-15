@@ -13,10 +13,13 @@ let mainWindow;
 let tray;
 let server;
 let settingsFilePath = "";
+let accountsFilePath = "";
 let settings = {
   leaguePath: "",
   autoAcceptEnabled: false,
   riotApiKey: "",
+  backgroundTheme: "dark", // dark, darker, blue, purple, green, custom
+  customBackgroundColor: "#0d0f1a",
 };
 let ipcRegistered = false;
 let loginManager;
@@ -166,6 +169,34 @@ async function saveSettings() {
   }
 }
 
+// Accounts file-based storage
+async function loadAccounts() {
+  if (!accountsFilePath) return [];
+  try {
+    const raw = await fs.promises.readFile(accountsFilePath, "utf-8");
+    return JSON.parse(raw);
+  } catch (error) {
+    if (error && error.code !== "ENOENT") {
+      console.error("Failed to read accounts:", error);
+    }
+    return [];
+  }
+}
+
+async function saveAccounts(accounts) {
+  if (!accountsFilePath) return;
+  try {
+    await fs.promises.mkdir(path.dirname(accountsFilePath), { recursive: true });
+    await fs.promises.writeFile(
+      accountsFilePath,
+      JSON.stringify(accounts, null, 2),
+      "utf-8"
+    );
+  } catch (error) {
+    console.error("Failed to persist accounts:", error);
+  }
+}
+
 function sendLoginStatus(payload) {
   if (!mainWindow) return;
   mainWindow.webContents.send("lol:login-status", payload);
@@ -272,6 +303,26 @@ function registerIpcHandlers() {
     return settings.autoAcceptEnabled;
   });
 
+  // Background theme handlers
+  ipcMain.handle("app:background:get", async () => {
+    return {
+      theme: settings.backgroundTheme || "dark",
+      customColor: settings.customBackgroundColor || "#0d0f1a",
+    };
+  });
+
+  ipcMain.handle("app:background:set", async (_event, { theme, customColor }) => {
+    settings.backgroundTheme = theme || "dark";
+    if (customColor) {
+      settings.customBackgroundColor = customColor;
+    }
+    await saveSettings();
+    return {
+      theme: settings.backgroundTheme,
+      customColor: settings.customBackgroundColor,
+    };
+  });
+
   ipcMain.handle("lol:account:login", async (_event, payload) => {
     if (!payload || typeof payload !== "object") {
       throw new Error("Informations de compte invalides.");
@@ -373,10 +424,98 @@ function registerIpcHandlers() {
       throw error;
     }
   });
+
+  // Accounts storage handlers
+  ipcMain.handle("accounts:get", async () => {
+    try {
+      const accounts = await loadAccounts();
+      // Decrypt accounts before returning
+      const decrypted = await Promise.all(
+        accounts.map((acc) => decryptAccount(acc))
+      );
+      return decrypted;
+    } catch (error) {
+      console.error("Failed to get accounts:", error);
+      return [];
+    }
+  });
+
+  ipcMain.handle("accounts:save", async (_event, accounts) => {
+    try {
+      // Encrypt accounts before saving
+      const encrypted = await Promise.all(
+        accounts.map((acc) => encryptAccount(acc))
+      );
+      await saveAccounts(encrypted);
+      return { success: true };
+    } catch (error) {
+      console.error("Failed to save accounts:", error);
+      throw error;
+    }
+  });
+
+  ipcMain.handle("accounts:add", async (_event, account) => {
+    try {
+      const accounts = await loadAccounts();
+      const encrypted = encryptAccount(account);
+      accounts.push(encrypted);
+      await saveAccounts(accounts);
+      return { success: true };
+    } catch (error) {
+      console.error("Failed to add account:", error);
+      throw error;
+    }
+  });
+
+  ipcMain.handle("accounts:update", async (_event, updatedAccount) => {
+    try {
+      const accounts = await loadAccounts();
+      const index = accounts.findIndex((a) => a.id === updatedAccount.id);
+      if (index !== -1) {
+        const encrypted = encryptAccount(updatedAccount);
+        accounts[index] = encrypted;
+        await saveAccounts(accounts);
+      }
+      return { success: true };
+    } catch (error) {
+      console.error("Failed to update account:", error);
+      throw error;
+    }
+  });
+
+  ipcMain.handle("accounts:delete", async (_event, accountId) => {
+    try {
+      const accounts = await loadAccounts();
+      const filtered = accounts.filter((a) => a.id !== accountId);
+      await saveAccounts(filtered);
+      return { success: true };
+    } catch (error) {
+      console.error("Failed to delete account:", error);
+      throw error;
+    }
+  });
+
+  // Migration handler: import accounts from localStorage (one-time migration)
+  ipcMain.handle("accounts:migrate-from-localstorage", async (_event, localStorageAccounts) => {
+    try {
+      const existingAccounts = await loadAccounts();
+      // Only migrate if file storage is empty
+      if (existingAccounts.length === 0 && localStorageAccounts.length > 0) {
+        // Accounts from localStorage are already encrypted, save directly
+        await saveAccounts(localStorageAccounts);
+        return { migrated: true, count: localStorageAccounts.length };
+      }
+      return { migrated: false, count: 0 };
+    } catch (error) {
+      console.error("Failed to migrate accounts:", error);
+      throw error;
+    }
+  });
 }
 
 app.whenReady().then(async () => {
   settingsFilePath = path.join(app.getPath("userData"), "settings.json");
+  accountsFilePath = path.join(app.getPath("userData"), "accounts.json");
   await loadSettings();
   registerIpcHandlers();
   createWindow();

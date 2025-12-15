@@ -12,6 +12,7 @@ import {
   ChevronRight,
   X,
   ArrowDown,
+  LogIn,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -30,6 +31,13 @@ const STEPS: OnboardingStep[] = [
     description: "Click here to add your League of Legends accounts. You can save your credentials and view your stats.",
     icon: Plus,
     position: "bottom",
+  },
+  {
+    target: "auto-login",
+    title: "Auto Login",
+    description: "Click the green login button on any account card to automatically connect. Important: Do not touch your keyboard or mouse during the login process.",
+    icon: LogIn,
+    position: "right",
   },
   {
     target: "auto-accept",

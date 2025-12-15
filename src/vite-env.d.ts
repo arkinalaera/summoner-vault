@@ -46,6 +46,11 @@ declare global {
     banChampionId: number | null;
   }
 
+  interface BackgroundSettings {
+    theme: string;
+    customColor: string;
+  }
+
   interface LeagueDesktopApi {
     selectLeaguePath: () => Promise<string | null>;
     getLeaguePath: () => Promise<string | null>;
@@ -76,6 +81,15 @@ declare global {
     onDecayUpdate: (
       callback: (payload: DecayUpdatePayload) => void
     ) => (() => void) | void;
+    getBackground: () => Promise<BackgroundSettings>;
+    setBackground: (settings: Partial<BackgroundSettings>) => Promise<BackgroundSettings>;
+    // Accounts file-based storage
+    getAccounts: () => Promise<any[]>;
+    saveAccounts: (accounts: any[]) => Promise<{ success: boolean }>;
+    addAccount: (account: any) => Promise<{ success: boolean }>;
+    updateAccount: (account: any) => Promise<{ success: boolean }>;
+    deleteAccount: (accountId: string) => Promise<{ success: boolean }>;
+    migrateAccountsFromLocalStorage: (accounts: any[]) => Promise<{ migrated: boolean; count: number }>;
   }
 
   interface Window {

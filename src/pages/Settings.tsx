@@ -2,9 +2,18 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { FolderOpen, ArrowLeft, FlaskConical, BookOpen } from "lucide-react";
+import { FolderOpen, ArrowLeft, FlaskConical, BookOpen, Palette, Check } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { reloadApiKey } from "@/lib/riot-api";
+import { applyTheme } from "@/App";
+
+const THEME_PRESETS = [
+  { id: "dark", name: "Dark", color: "#0d0f1a" },
+  { id: "darker", name: "Darker", color: "#0a0a0a" },
+  { id: "blue", name: "Blue", color: "#0d1526" },
+  { id: "purple", name: "Purple", color: "#1a0d26" },
+  { id: "green", name: "Green", color: "#0d1a14" },
+] as const;
 
 const Settings = () => {
   const [leaguePath, setLeaguePath] = useState("");
@@ -13,6 +22,8 @@ const Settings = () => {
   const [isPersistingApiKey, setIsPersistingApiKey] = useState(false);
   const [rankedStatsResult, setRankedStatsResult] = useState<string | null>(null);
   const [isTestingRankedStats, setIsTestingRankedStats] = useState(false);
+  const [currentTheme, setCurrentTheme] = useState("dark");
+  const [customColor, setCustomColor] = useState("#0d0f1a");
   const { toast } = useToast();
   const navigate = useNavigate();
 
@@ -33,6 +44,13 @@ const Settings = () => {
         if (storedApiKey) {
           setRiotApiKey(storedApiKey);
         }
+
+        // Load background theme
+        if (api.getBackground) {
+          const bgSettings = await api.getBackground();
+          setCurrentTheme(bgSettings.theme);
+          setCustomColor(bgSettings.customColor);
+        }
       } catch (error) {
         console.error("Failed to retrieve settings:", error);
       }
@@ -40,6 +58,38 @@ const Settings = () => {
 
     fetchSettings();
   }, []);
+
+  const handleThemeChange = async (themeId: string) => {
+    const api = window.api;
+    if (!api?.setBackground) return;
+
+    try {
+      setCurrentTheme(themeId);
+      applyTheme(themeId, customColor);
+      await api.setBackground({ theme: themeId, customColor });
+      toast({
+        title: "Theme updated",
+        description: `Theme changed to ${THEME_PRESETS.find(t => t.id === themeId)?.name || themeId}.`,
+      });
+    } catch (error) {
+      console.error("Failed to save theme:", error);
+    }
+  };
+
+  const handleCustomColorChange = async (color: string) => {
+    const api = window.api;
+    if (!api?.setBackground) return;
+
+    setCustomColor(color);
+    setCurrentTheme("custom");
+    applyTheme("custom", color);
+
+    try {
+      await api.setBackground({ theme: "custom", customColor: color });
+    } catch (error) {
+      console.error("Failed to save custom color:", error);
+    }
+  };
 
   const saveLeaguePath = async (
     nextPath: string,
@@ -228,6 +278,87 @@ const Settings = () => {
           <p className="text-xs text-muted-foreground">
             If empty, the application will use the default API key (lower rate limits).
           </p>
+        </div>
+
+        {/* Appearance / Theme */}
+        <div className="bg-card rounded-xl p-6 shadow-card border border-border space-y-4">
+          <div>
+            <h2 className="font-semibold text-card-foreground flex items-center gap-2">
+              <Palette className="h-5 w-5" />
+              Appearance
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              Customize the application's background theme.
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            <p className="text-sm font-medium text-card-foreground">Theme Presets</p>
+            <div className="flex flex-wrap gap-3">
+              {THEME_PRESETS.map((theme) => (
+                <button
+                  key={theme.id}
+                  onClick={() => handleThemeChange(theme.id)}
+                  className={`relative w-16 h-16 rounded-lg border-2 transition-all ${
+                    currentTheme === theme.id
+                      ? "border-primary ring-2 ring-primary/30"
+                      : "border-border hover:border-muted-foreground"
+                  }`}
+                  style={{ backgroundColor: theme.color }}
+                  title={theme.name}
+                >
+                  {currentTheme === theme.id && (
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <Check className="h-5 w-5 text-primary" />
+                    </div>
+                  )}
+                  <span className="absolute bottom-1 left-1/2 -translate-x-1/2 text-[10px] text-white/70">
+                    {theme.name}
+                  </span>
+                </button>
+              ))}
+
+              {/* Custom color */}
+              <div className="relative">
+                <button
+                  onClick={() => handleThemeChange("custom")}
+                  className={`relative w-16 h-16 rounded-lg border-2 transition-all overflow-hidden ${
+                    currentTheme === "custom"
+                      ? "border-primary ring-2 ring-primary/30"
+                      : "border-border hover:border-muted-foreground"
+                  }`}
+                  style={{ backgroundColor: customColor }}
+                  title="Custom"
+                >
+                  {currentTheme === "custom" && (
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <Check className="h-5 w-5 text-primary" />
+                    </div>
+                  )}
+                  <span className="absolute bottom-1 left-1/2 -translate-x-1/2 text-[10px] text-white/70">
+                    Custom
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Custom color picker */}
+            <div className="flex items-center gap-3 pt-2">
+              <label className="text-sm text-muted-foreground">Custom color:</label>
+              <input
+                type="color"
+                value={customColor}
+                onChange={(e) => handleCustomColorChange(e.target.value)}
+                className="w-10 h-10 rounded cursor-pointer border border-border"
+              />
+              <Input
+                value={customColor}
+                onChange={(e) => handleCustomColorChange(e.target.value)}
+                className="w-28 font-mono text-sm"
+                placeholder="#000000"
+              />
+            </div>
+          </div>
         </div>
 
         {/* Restart Onboarding Guide */}

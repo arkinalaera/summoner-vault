@@ -78,6 +78,65 @@ All colors MUST be HSL.
   --card-shadow: 0 30px 60px rgba(0,0,0,0.45);
   --card-shadow-hover: 0 45px 80px rgba(0,0,0,0.65);
 }
+
+/* ========== BACKGROUND THEMES ========== */
+/* Theme: Darker (pure black) */
+.dark.theme-darker {
+  --background: 0 0% 4%;
+  --card: 0 0% 8%;
+  --popover: 0 0% 8%;
+  --border: 0 0% 15%;
+  --input: 0 0% 15%;
+  --secondary: 0 0% 12%;
+  --muted: 0 0% 12%;
+}
+
+/* Theme: Blue */
+.dark.theme-blue {
+  --background: 220 50% 8%;
+  --card: 220 45% 12%;
+  --popover: 220 45% 12%;
+  --border: 220 40% 18%;
+  --input: 220 40% 18%;
+  --secondary: 220 40% 15%;
+  --muted: 220 35% 15%;
+  --primary: 210 100% 60%;
+  --accent: 210 100% 60%;
+  --ring: 210 100% 60%;
+}
+
+/* Theme: Purple */
+.dark.theme-purple {
+  --background: 270 40% 8%;
+  --card: 270 35% 12%;
+  --popover: 270 35% 12%;
+  --border: 270 30% 18%;
+  --input: 270 30% 18%;
+  --secondary: 270 30% 15%;
+  --muted: 270 25% 15%;
+  --primary: 280 80% 65%;
+  --accent: 280 80% 65%;
+  --ring: 280 80% 65%;
+}
+
+/* Theme: Green */
+.dark.theme-green {
+  --background: 150 40% 6%;
+  --card: 150 35% 10%;
+  --popover: 150 35% 10%;
+  --border: 150 30% 16%;
+  --input: 150 30% 16%;
+  --secondary: 150 30% 13%;
+  --muted: 150 25% 13%;
+  --primary: 160 70% 50%;
+  --accent: 160 70% 50%;
+  --ring: 160 70% 50%;
+}
+
+/* Theme: Custom (uses CSS variable set by JS) */
+.dark.theme-custom {
+  --background: var(--custom-bg-h, 230) var(--custom-bg-s, 35%) var(--custom-bg-l, 7%);
+}
 }
 
 @layer base {
