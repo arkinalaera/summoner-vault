@@ -28,3 +28,6 @@ dist-ssr
 *.dmg
 *.AppImage
 .claude/settings.local.json
+
+# Visual smoke-test output (scripts/screenshot.cjs)
+/screenshots/

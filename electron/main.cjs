@@ -8,6 +8,7 @@ const { LoginManager } = require("./services/login-manager.cjs");
 const { ReadyCheckService } = require("./services/ready-check.cjs");
 const { ChampionSelectService } = require("./services/champion-select.cjs");
 const { encryptAccount, decryptAccount } = require("./utils/encryption.cjs");
+const { refreshLeagueClient } = require("./services/client-refresh.cjs");
 
 let mainWindow;
 let tray;
@@ -20,6 +21,11 @@ let settings = {
   riotApiKey: "",
   backgroundTheme: "dark", // dark, darker, blue, purple, green, custom
   customBackgroundColor: "#0d0f1a",
+  championSelect: {
+    enabled: false,
+    pickChampionId: null,
+    banChampionId: null,
+  },
 };
 let ipcRegistered = false;
 let loginManager;
@@ -52,10 +58,10 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1600,
     height: 900,
-    minWidth: 1200,
-    minHeight: 700,
-    backgroundColor: "#050816",
-    title: "LoL Account Manager",
+    minWidth: 960,
+    minHeight: 620,
+    backgroundColor: "#0b0f1a",
+    title: "Summoner Vault",
     icon: path.join(rootDir, "resources", "favicon.ico"),
     autoHideMenuBar: true,
     webPreferences: {
@@ -69,8 +75,8 @@ function createWindow() {
   Menu.setApplicationMenu(null);
 
   if (isDev) {
-    // DEV: Vite on port 8080
-    mainWindow.loadURL("http://localhost:8080");
+    // DEV: Vite on port 8080 (override with SV_RENDERER_URL, e.g. for screenshot/e2e scripts)
+    mainWindow.loadURL(process.env.SV_RENDERER_URL || "http://localhost:8080");
   } else {
     // PROD: Fixed HTTP server on 127.0.0.1:17321
     const distPath = path.join(rootDir, "dist");
@@ -79,6 +85,8 @@ function createWindow() {
     server = http.createServer((request, response) => {
       return handler(request, response, {
         public: distPath,
+        // Single-page app: deep links such as /insights must resolve to index.html
+        rewrites: [{ source: "**", destination: "/index.html" }],
       });
     });
 
@@ -127,7 +135,7 @@ function createTray() {
     },
   ]);
 
-  tray.setToolTip("LoL Account Manager");
+  tray.setToolTip("Summoner Vault");
   tray.setContextMenu(contextMenu);
 
   // Double-clic sur l'icône pour afficher la fenêtre
@@ -217,6 +225,11 @@ function sendDecayUpdate(payload) {
   mainWindow.webContents.send("lol:decay-update", payload);
 }
 
+function sendClientStatus(payload) {
+  if (!mainWindow) return;
+  mainWindow.webContents.send("lol:client-status", payload);
+}
+
 function registerIpcHandlers() {
   if (ipcRegistered) return;
   ipcRegistered = true;
@@ -224,7 +237,7 @@ function registerIpcHandlers() {
     loginManager = new LoginManager(sendLoginStatus);
   }
   if (!readyCheckService) {
-    readyCheckService = new ReadyCheckService(sendReadyStatus, sendDecayUpdate);
+    readyCheckService = new ReadyCheckService(sendReadyStatus, sendDecayUpdate, sendClientStatus);
     readyCheckService.setLeaguePath(settings.leaguePath);
     readyCheckService.setAutoAcceptEnabled(settings.autoAcceptEnabled);
     readyCheckService.start();
@@ -232,8 +245,40 @@ function registerIpcHandlers() {
   if (!championSelectService) {
     championSelectService = new ChampionSelectService(sendChampionSelectStatus);
     championSelectService.setLeaguePath(settings.leaguePath);
+    // Restore the persisted auto pick/ban configuration
+    const persisted = settings.championSelect || {};
+    championSelectService.setAutoPickBanSettings({
+      enabled: !!persisted.enabled,
+      pickChampionId: persisted.pickChampionId || null,
+      banChampionId: persisted.banChampionId || null,
+    });
     championSelectService.start();
   }
+
+  ipcMain.handle("app:version:get", async () => {
+    // In development app.getVersion() reports Electron's own version; prefer the project's.
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf-8"));
+      if (pkg && typeof pkg.version === "string") return pkg.version;
+    } catch (error) {
+      // fall through
+    }
+    return app.getVersion();
+  });
+
+  ipcMain.handle("lol:client-status:get", async () => {
+    if (!readyCheckService) {
+      return { clientRunning: false, loggedIn: false };
+    }
+    return readyCheckService.getClientStatus();
+  });
+
+  ipcMain.handle("lol:client:logout", async () => {
+    if (!readyCheckService) {
+      throw new Error("Ready check service not initialized");
+    }
+    return await readyCheckService.logout();
+  });
 
   ipcMain.handle("lol:path:get", async () => {
     return settings.leaguePath || null;
@@ -344,6 +389,16 @@ function registerIpcHandlers() {
     app.quit();
   });
 
+  // Refresh League Client (kill GPU process to force UI reload)
+  ipcMain.handle("lol:client:refresh", async () => {
+    try {
+      return await refreshLeagueClient();
+    } catch (error) {
+      console.error("Failed to refresh League client:", error);
+      throw error;
+    }
+  });
+
   // Availability status handler
   ipcMain.handle("lol:set-availability", async (_event, status) => {
     if (!readyCheckService) {
@@ -368,6 +423,12 @@ function registerIpcHandlers() {
         pickChampionId,
         banChampionId,
       });
+      settings.championSelect = {
+        enabled: !!enabled,
+        pickChampionId: pickChampionId || null,
+        banChampionId: banChampionId || null,
+      };
+      await saveSettings();
       return { success: true };
     } catch (error) {
       console.error("Failed to set champion select settings:", error);
@@ -514,6 +575,8 @@ function registerIpcHandlers() {
 }
 
 app.whenReady().then(async () => {
+  // Required for native notifications on Windows
+  app.setAppUserModelId("lol.account.manager");
   settingsFilePath = path.join(app.getPath("userData"), "settings.json");
   accountsFilePath = path.join(app.getPath("userData"), "accounts.json");
   await loadSettings();

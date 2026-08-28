@@ -5,9 +5,10 @@ const LOCK_REFRESH_INTERVAL_MS = 5000;
 const POLL_INTERVAL_MS = 4000;
 
 class ReadyCheckService {
-  constructor(sendStatus, sendDecayUpdate) {
+  constructor(sendStatus, sendDecayUpdate, sendClientStatus) {
     this.sendStatus = sendStatus;
     this.sendDecayUpdate = sendDecayUpdate;
+    this.sendClientStatus = sendClientStatus;
     this.leaguePath = "";
     this.lockInfo = null;
     this.lockfilePath = null;
@@ -17,6 +18,46 @@ class ReadyCheckService {
     this.lastErrorLoggedAt = 0;
     this.autoAcceptEnabled = false;
     this.lastConnectedPuuid = null; // Track connected account
+    this.clientStatus = { clientRunning: false, loggedIn: false, updatedAt: Date.now() };
+  }
+
+  getClientStatus() {
+    return { ...this.clientStatus };
+  }
+
+  publishClientStatus(next) {
+    const previous = this.clientStatus;
+    const changed =
+      previous.clientRunning !== next.clientRunning ||
+      previous.loggedIn !== next.loggedIn ||
+      previous.puuid !== next.puuid ||
+      previous.profileIconId !== next.profileIconId;
+    this.clientStatus = { ...next, updatedAt: Date.now() };
+    if (changed && this.sendClientStatus) {
+      this.sendClientStatus(this.clientStatus);
+    }
+  }
+
+  // Sign the current account out of the League client (RSO session)
+  async logout() {
+    const lockInfo = await this.ensureLockInfo();
+    if (!lockInfo) {
+      throw new Error("League client not connected");
+    }
+    try {
+      await this.requestLcU(lockInfo, {
+        method: "DELETE",
+        path: "/lol-rso-auth/v1/session",
+      });
+    } catch (error) {
+      if (error && error.statusCode === 404) {
+        throw new Error("This client version does not support signing out from here.");
+      }
+      throw error;
+    }
+    this.lastConnectedPuuid = null;
+    this.publishClientStatus({ clientRunning: true, loggedIn: false });
+    return { success: true };
   }
 
   setLeaguePath(nextPath) {
@@ -113,7 +154,7 @@ class ReadyCheckService {
       this.sendStatus({
         step: "ready-check",
         kind: "success",
-        message: "Match accepté automatiquement.",
+        message: "Match accepted automatically.",
         timestamp: Date.now(),
       });
     } catch (error) {
@@ -201,17 +242,6 @@ class ReadyCheckService {
     };
 
     return new Promise((resolve, reject) => {
-      console.log(
-        "[ReadyCheckService]",
-        "LCU request",
-        {
-          path: options.path,
-          method: options.method,
-          port: lockInfo.port,
-          password: lockInfo.password,
-        },
-        headers.Authorization
-      );
       const req = https.request(requestOptions, (res) => {
         let data = "";
         res.on("data", (chunk) => {
@@ -219,12 +249,6 @@ class ReadyCheckService {
         });
 
         res.on("end", () => {
-          console.log("[ReadyCheckService]", "LCU response", {
-            status: res.statusCode,
-            path: options.path,
-            method: options.method,
-            body: data,
-          });
           if (res.statusCode && res.statusCode >= 400) {
             const err = new Error(
               `LCU request failed (${res.statusCode}) on ${options.method} ${options.path}`
@@ -326,19 +350,42 @@ class ReadyCheckService {
         console.log("[ReadyCheckService]", "Client disconnected, resetting account tracking");
         this.lastConnectedPuuid = null;
       }
+      this.publishClientStatus({ clientRunning: false, loggedIn: false });
       return;
     }
 
     try {
       // Get current summoner
-      const summoner = await this.requestLcU(lockInfo, {
-        method: "GET",
-        path: "/lol-summoner/v1/current-summoner",
-      });
-
-      if (!summoner?.puuid) {
+      let summoner;
+      try {
+        summoner = await this.requestLcU(lockInfo, {
+          method: "GET",
+          path: "/lol-summoner/v1/current-summoner",
+        });
+      } catch (error) {
+        if (error && error.statusCode === 401) {
+          this.lockInfo = null;
+        }
+        // Client is running but nobody is signed in yet
+        this.publishClientStatus({ clientRunning: true, loggedIn: false });
         return;
       }
+
+      if (!summoner?.puuid) {
+        this.publishClientStatus({ clientRunning: true, loggedIn: false });
+        return;
+      }
+
+      this.publishClientStatus({
+        clientRunning: true,
+        loggedIn: true,
+        gameName: summoner.gameName || summoner.displayName || "",
+        tagLine: summoner.tagLine || "",
+        summonerName: summoner.displayName || "",
+        puuid: summoner.puuid,
+        profileIconId: summoner.profileIconId,
+        summonerLevel: summoner.summonerLevel,
+      });
 
       // Check if this is a new account (different from last one)
       if (this.lastConnectedPuuid === summoner.puuid) {

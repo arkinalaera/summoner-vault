@@ -1,89 +1,210 @@
-import { Region } from "@/types/account";
-import { RankDivision, RankTier } from "@/types/account";
-import { getChampionMap, getProfileIconUrl, getChampionIconUrl } from "@/lib/ddragon";
+import type { RankDivision, RankTier, Region } from "@/types/account";
+import type { AccountStats, ChampionMastery, MatchSummary, MatchTeammate, Role } from "@/types/stats";
+import { getChampionIconUrl, getChampionMap, getProfileIconUrl } from "@/lib/ddragon";
+import { isStatsFresh, matchCache, statsCache } from "@/lib/stats-cache";
 
-// Default API key (fallback if user doesn't provide their own)
+// ---------------------------------------------------------------------------
+// API key
+// ---------------------------------------------------------------------------
+
+// Fallback development key (rate limited, expires often). Users should set their own in Settings.
 const DEFAULT_RIOT_API_KEY = "RGAPI-62da639c-d4dc-447d-817c-538ffbbcc098";
 
-// Current API key (will be loaded from settings)
 let RIOT_API_KEY = DEFAULT_RIOT_API_KEY;
+let usingCustomKey = false;
 
-// Function to get API key from settings
 async function getApiKey(): Promise<string> {
   try {
-    const api = (window as any).api;
+    const api = window.api;
     if (api?.getRiotApiKey) {
       const customKey = await api.getRiotApiKey();
       if (customKey && customKey.trim().length > 0) {
-        return customKey;
+        usingCustomKey = true;
+        return customKey.trim();
       }
     }
   } catch (error) {
     console.warn("Failed to get custom API key, using default:", error);
   }
+  usingCustomKey = false;
   return DEFAULT_RIOT_API_KEY;
 }
 
-// Initialize API key on module load
-getApiKey().then((key) => {
-  RIOT_API_KEY = key;
-});
-
-// Export function to reload API key (call this after user updates it in settings)
-export async function reloadApiKey(): Promise<void> {
-  RIOT_API_KEY = await getApiKey();
-  console.log("Riot API key reloaded");
+if (typeof window !== "undefined") {
+  getApiKey().then((key) => {
+    RIOT_API_KEY = key;
+  });
 }
 
-// Rate limiting: max 20 req/sec, 100 req/2min
-let requestQueue: Array<() => Promise<void>> = [];
-let isProcessingQueue = false;
-let requestCount = 0;
-let requestCountWindow = Date.now();
+/** Reload the API key after the user changed it in Settings. */
+export async function reloadApiKey(): Promise<void> {
+  RIOT_API_KEY = await getApiKey();
+}
 
-const RATE_LIMIT_PER_SECOND = 19; // Slightly below the limit for safety
-const RATE_LIMIT_WINDOW = 1000; // 1 second
+export function hasCustomApiKey(): boolean {
+  return usingCustomKey;
+}
 
-async function delay(ms: number): Promise<void> {
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+export type RiotErrorKind = "invalid-key" | "not-found" | "rate-limited" | "network" | "unavailable" | "unknown";
+
+export class RiotApiError extends Error {
+  kind: RiotErrorKind;
+  status?: number;
+  retryAfterMs?: number;
+
+  constructor(kind: RiotErrorKind, message: string, status?: number, retryAfterMs?: number) {
+    super(message);
+    this.name = "RiotApiError";
+    this.kind = kind;
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+function errorFromStatus(status: number, retryAfterMs?: number): RiotApiError {
+  switch (status) {
+    case 401:
+    case 403:
+      return new RiotApiError("invalid-key", "Riot API key expired or invalid. Update it in Settings.", status);
+    case 404:
+      return new RiotApiError("not-found", "Riot ID not found. Check the name#tag and the region.", status);
+    case 429:
+      return new RiotApiError("rate-limited", "Riot API rate limit reached. Wait a moment and try again.", status, retryAfterMs);
+    case 500:
+    case 502:
+    case 503:
+    case 504:
+      return new RiotApiError("unavailable", "Riot API is temporarily unavailable. Try again in a few minutes.", status);
+    default:
+      return new RiotApiError("unknown", `Riot API request failed (${status}).`, status);
+  }
+}
+
+export function toRiotError(error: unknown): RiotApiError {
+  if (error instanceof RiotApiError) return error;
+  if (error instanceof TypeError) {
+    return new RiotApiError("network", "No connection to the Riot API. Check your internet connection.");
+  }
+  return new RiotApiError("unknown", error instanceof Error ? error.message : "Unknown Riot API error.");
+}
+
+export interface RiotErrorDescription {
+  kind: RiotErrorKind;
+  title: string;
+  description: string;
+  /** true when the fix is in Settings (API key) */
+  actionable: boolean;
+}
+
+export function describeRiotError(error: unknown): RiotErrorDescription {
+  const err = toRiotError(error);
+  const titles: Record<RiotErrorKind, string> = {
+    "invalid-key": "API key rejected",
+    "not-found": "Riot ID not found",
+    "rate-limited": "Rate limit reached",
+    network: "No connection",
+    unavailable: "Riot API unavailable",
+    unknown: "Sync failed",
+  };
+  return {
+    kind: err.kind,
+    title: titles[err.kind],
+    description: err.message,
+    actionable: err.kind === "invalid-key",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Rate limiting (development keys: 20 req/s and 100 req/2 min)
+// ---------------------------------------------------------------------------
+
+interface RateWindow {
+  limit: number;
+  windowMs: number;
+}
+
+class RateLimiter {
+  private timestamps: number[] = [];
+
+  constructor(private windows: RateWindow[]) {}
+
+  async acquire(): Promise<void> {
+    for (;;) {
+      const now = Date.now();
+      let wait = 0;
+      for (const w of this.windows) {
+        const recent = this.timestamps.filter((t) => now - t < w.windowMs);
+        if (recent.length >= w.limit) {
+          wait = Math.max(wait, recent[0] + w.windowMs - now + 10);
+        }
+      }
+      if (wait <= 0) break;
+      await delay(wait);
+    }
+    this.timestamps.push(Date.now());
+    const cutoff = Date.now() - Math.max(...this.windows.map((w) => w.windowMs));
+    while (this.timestamps.length && this.timestamps[0] < cutoff) this.timestamps.shift();
+  }
+
+  /** How many requests can still be made in the slowest window. */
+  remaining(): number {
+    const now = Date.now();
+    const slow = this.windows[this.windows.length - 1];
+    return Math.max(0, slow.limit - this.timestamps.filter((t) => now - t < slow.windowMs).length);
+  }
+}
+
+const limiter = new RateLimiter([
+  { limit: 18, windowMs: 1_000 },
+  { limit: 95, windowMs: 120_000 },
+]);
+
+export function remainingRequestBudget(): number {
+  return limiter.remaining();
+}
+
+function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function rateLimitedFetch(url: string, options: RequestInit): Promise<Response> {
-  // Reset counter if we're in a new window
-  const now = Date.now();
-  if (now - requestCountWindow > RATE_LIMIT_WINDOW) {
-    requestCount = 0;
-    requestCountWindow = now;
+async function riotFetch(url: string, attempt = 0): Promise<Response> {
+  await limiter.acquire();
+  let response: Response;
+  try {
+    response = await fetch(url, { headers: { "X-Riot-Token": RIOT_API_KEY } });
+  } catch (error) {
+    throw toRiotError(error);
   }
 
-  // If we've hit the limit, wait
-  if (requestCount >= RATE_LIMIT_PER_SECOND) {
-    const waitTime = RATE_LIMIT_WINDOW - (now - requestCountWindow);
-    if (waitTime > 0) {
-      await delay(waitTime);
-    }
-    requestCount = 0;
-    requestCountWindow = Date.now();
-  }
-
-  requestCount++;
-
-  const response = await fetch(url, options);
-
-  // Handle 429 (rate limit exceeded)
   if (response.status === 429) {
-    const retryAfter = response.headers.get('Retry-After');
-    const waitTime = retryAfter ? parseInt(retryAfter) * 1000 : 2000;
-
-    console.warn(`Rate limit hit, waiting ${waitTime}ms before retry...`);
-    await delay(waitTime);
-
-    // Retry the request
-    return rateLimitedFetch(url, options);
+    const header = response.headers.get("Retry-After");
+    const retryAfterMs = header ? Math.max(1000, parseInt(header, 10) * 1000) : 2000;
+    if (attempt < 2) {
+      console.warn(`[riot-api] Rate limited, retrying in ${retryAfterMs}ms`);
+      await delay(retryAfterMs);
+      return riotFetch(url, attempt + 1);
+    }
+    throw errorFromStatus(429, retryAfterMs);
   }
 
+  if (!response.ok) {
+    throw errorFromStatus(response.status);
+  }
   return response;
 }
+
+async function riotJson<T>(url: string): Promise<T> {
+  const response = await riotFetch(url);
+  return (await response.json()) as T;
+}
+
+// ---------------------------------------------------------------------------
+// Routing
+// ---------------------------------------------------------------------------
 
 const REGION_ROUTING: Record<Region, string> = {
   EUW: "europe",
@@ -104,8 +225,8 @@ const REGION_PLATFORM: Record<Region, string> = {
   EUNE: "eun1",
   NA: "na1",
   BR: "br1",
-  LAN: "lan",
-  LAS: "las",
+  LAN: "la1",
+  LAS: "la2",
   OCE: "oc1",
   KR: "kr",
   JP: "jp1",
@@ -113,25 +234,52 @@ const REGION_PLATFORM: Record<Region, string> = {
   TR: "tr1",
 };
 
+/** account-v1 is served by americas/asia/europe only — SEA regions use americas. */
+function accountRouting(region: Region): string {
+  const routing = REGION_ROUTING[region];
+  return routing === "sea" ? "americas" : routing;
+}
+
+// ---------------------------------------------------------------------------
+// Summoner + ranked data
+// ---------------------------------------------------------------------------
+
 export interface RiotSummonerData {
+  puuid: string;
   summonerName: string;
+  summonerLevel: number;
   iconUrl: string;
+
   soloRankTier: string;
   soloRankDivision?: string;
   soloGamesCount: number;
   soloLeaguePoints: number;
+  soloWins: number;
+  soloLosses: number;
+  soloHotStreak: boolean;
+  soloVeteran: boolean;
+  soloFreshBlood: boolean;
+  soloInactive: boolean;
+
   flexRankTier: string;
   flexRankDivision?: string;
   flexGamesCount: number;
   flexLeaguePoints: number;
+  flexWins: number;
+  flexLosses: number;
+  flexHotStreak: boolean;
 }
 
-type RankedEntry = {
-  leagueId: string;
+interface RiotAccount {
   puuid: string;
-  queueType: "RANKED_SOLO_5x5" | "RANKED_FLEX_SR" | string;
-  tier: string;      // e.g. "EMERALD"
-  rank: string;      // e.g. "II"
+  gameName: string;
+  tagLine: string;
+}
+
+interface RankedEntry {
+  queueType: string;
+  tier: string;
+  rank: string;
   leaguePoints: number;
   wins: number;
   losses: number;
@@ -139,19 +287,10 @@ type RankedEntry = {
   veteran: boolean;
   freshBlood: boolean;
   inactive: boolean;
-  miniSeries?: {
-    losses: number;
-    progress: string;
-    target: number;
-    wins: number;
-  };
-  summonerId?: string;     // parfois présent
-  summonerName?: string;   // parfois présent
-};
+}
 
 export function normalizeTier(tier?: string): RankTier {
   if (!tier) return "Unranked";
-
   const mapping: Record<string, RankTier> = {
     IRON: "Iron",
     BRONZE: "Bronze",
@@ -164,305 +303,307 @@ export function normalizeTier(tier?: string): RankTier {
     GRANDMASTER: "Grandmaster",
     CHALLENGER: "Challenger",
   };
-
-  return mapping[tier] ?? "Unranked";
+  return mapping[tier.toUpperCase()] ?? "Unranked";
 }
 
 export function normalizeDivision(rank?: string): RankDivision | undefined {
   if (!rank) return undefined;
-
   const allowed: RankDivision[] = ["I", "II", "III", "IV"];
-  
-  return allowed.includes(rank as RankDivision)
-    ? (rank as RankDivision)
-    : undefined;
+  return allowed.includes(rank as RankDivision) ? (rank as RankDivision) : undefined;
 }
 
-export interface ChampionMastery {
-  championId: number;
-  championLevel: number;
-  championPoints: number;
-  championName?: string;
-  championIcon?: string;
+async function resolveAccount(summonerName: string, region: Region, puuid?: string): Promise<RiotAccount> {
+  const routing = accountRouting(region);
+  if (puuid) {
+    try {
+      return await riotJson<RiotAccount>(`https://${routing}.api.riotgames.com/riot/account/v1/accounts/by-puuid/${encodeURIComponent(puuid)}`);
+    } catch (error) {
+      // Fall back to the Riot ID lookup for anything but auth/network problems.
+      const err = toRiotError(error);
+      if (err.kind === "invalid-key" || err.kind === "network" || err.kind === "rate-limited") throw err;
+    }
+  }
+  const [gameName, tagLineInput] = summonerName.split("#");
+  const tagLine = (tagLineInput || region).trim();
+  return riotJson<RiotAccount>(
+    `https://${routing}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(gameName.trim())}/${encodeURIComponent(tagLine)}`,
+  );
 }
 
-export interface MatchHistoryEntry {
-  matchId: string;
-  champion: string;
-  championIcon: string;
-  win: boolean;
-  kills: number;
-  deaths: number;
-  assists: number;
-  gameMode: string;
-  gameDuration: number;
-  timestamp: number;
-  cs: number;
-}
+/**
+ * Fetches profile + ranked entries for an account. When a PUUID is known it is used
+ * instead of the Riot ID so renames are followed automatically.
+ */
+export async function fetchSummonerData(summonerName: string, region: Region, puuid?: string): Promise<RiotSummonerData> {
+  const platform = REGION_PLATFORM[region];
+  const account = await resolveAccount(summonerName, region, puuid);
 
-export interface DetailedStats {
-  championMastery: ChampionMastery[];
-  matchHistory: MatchHistoryEntry[];
-  winrate: {
-    wins: number;
-    losses: number;
-    total: number;
-    percentage: number;
+  const [summoner, ranked] = await Promise.all([
+    riotJson<{ profileIconId: number; summonerLevel: number }>(
+      `https://${platform}.api.riotgames.com/lol/summoner/v4/summoners/by-puuid/${account.puuid}`,
+    ),
+    riotJson<RankedEntry[]>(`https://${platform}.api.riotgames.com/lol/league/v4/entries/by-puuid/${account.puuid}`),
+  ]);
+
+  const solo = ranked.find((q) => q.queueType === "RANKED_SOLO_5x5");
+  const flex = ranked.find((q) => q.queueType === "RANKED_FLEX_SR");
+
+  return {
+    puuid: account.puuid,
+    summonerName: `${account.gameName}#${account.tagLine}`,
+    summonerLevel: summoner.summonerLevel ?? 0,
+    iconUrl: getProfileIconUrl(summoner.profileIconId),
+
+    soloRankTier: solo?.tier ?? "Unranked",
+    soloRankDivision: solo?.rank ?? undefined,
+    soloGamesCount: solo ? (solo.wins ?? 0) + (solo.losses ?? 0) : 0,
+    soloLeaguePoints: solo?.leaguePoints ?? 0,
+    soloWins: solo?.wins ?? 0,
+    soloLosses: solo?.losses ?? 0,
+    soloHotStreak: !!solo?.hotStreak,
+    soloVeteran: !!solo?.veteran,
+    soloFreshBlood: !!solo?.freshBlood,
+    soloInactive: !!solo?.inactive,
+
+    flexRankTier: flex?.tier ?? "Unranked",
+    flexRankDivision: flex?.rank ?? undefined,
+    flexGamesCount: flex ? (flex.wins ?? 0) + (flex.losses ?? 0) : 0,
+    flexLeaguePoints: flex?.leaguePoints ?? 0,
+    flexWins: flex?.wins ?? 0,
+    flexLosses: flex?.losses ?? 0,
+    flexHotStreak: !!flex?.hotStreak,
   };
-  averageKDA: {
-    kills: number;
-    deaths: number;
-    assists: number;
-    ratio: number;
+}
+
+// ---------------------------------------------------------------------------
+// Matches
+// ---------------------------------------------------------------------------
+
+const QUEUE_LABELS: Record<number, string> = {
+  0: "Custom",
+  400: "Normal draft",
+  420: "Ranked solo",
+  430: "Normal blind",
+  440: "Ranked flex",
+  450: "ARAM",
+  480: "Swiftplay",
+  490: "Quickplay",
+  700: "Clash",
+  720: "ARAM clash",
+  830: "Co-op vs AI",
+  840: "Co-op vs AI",
+  850: "Co-op vs AI",
+  870: "Co-op vs AI",
+  880: "Co-op vs AI",
+  890: "Co-op vs AI",
+  900: "ARURF",
+  1020: "One for all",
+  1300: "Nexus blitz",
+  1400: "Ultimate spellbook",
+  1700: "Arena",
+  1710: "Arena",
+  1900: "URF",
+  2000: "Tutorial",
+  2010: "Tutorial",
+  2020: "Tutorial",
+};
+
+const RANKED_QUEUES = new Set([420, 440]);
+
+export function queueLabel(queueId: number, gameMode?: string): string {
+  return QUEUE_LABELS[queueId] ?? (gameMode ? gameMode.charAt(0) + gameMode.slice(1).toLowerCase() : "Other");
+}
+
+function normalizeRole(position: string | undefined): Role {
+  switch ((position || "").toUpperCase()) {
+    case "TOP":
+      return "TOP";
+    case "JUNGLE":
+      return "JUNGLE";
+    case "MIDDLE":
+    case "MID":
+      return "MIDDLE";
+    case "BOTTOM":
+    case "BOT":
+      return "BOTTOM";
+    case "UTILITY":
+    case "SUPPORT":
+      return "UTILITY";
+    default:
+      return "UNKNOWN";
+  }
+}
+
+type ChampionMap = Record<number, { name: string; id: string }>;
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export function summarizeMatch(matchData: any, puuid: string, championMap: ChampionMap): MatchSummary | null {
+  const info = matchData?.info;
+  const participants: any[] = info?.participants ?? [];
+  const me = participants.find((p) => p.puuid === puuid);
+  if (!info || !me) return null;
+
+  const team = participants.filter((p) => p.teamId === me.teamId);
+  const teamKills = team.reduce((s, p) => s + (p.kills ?? 0), 0);
+  const teamDamage = team.reduce((s, p) => s + (p.totalDamageDealtToChampions ?? 0), 0);
+
+  // gameDuration is in seconds when gameEndTimestamp exists, milliseconds otherwise (older matches).
+  const rawDuration: number = info.gameDuration ?? 0;
+  const duration = info.gameEndTimestamp ? rawDuration : Math.round(rawDuration / 1000);
+  const minutes = Math.max(1, duration / 60);
+
+  const champ = championMap[me.championId];
+  const cs = (me.totalMinionsKilled ?? 0) + (me.neutralMinionsKilled ?? 0);
+  const kp =
+    typeof me.challenges?.killParticipation === "number"
+      ? me.challenges.killParticipation
+      : teamKills > 0
+        ? ((me.kills ?? 0) + (me.assists ?? 0)) / teamKills
+        : 0;
+  const damageShare =
+    typeof me.challenges?.teamDamagePercentage === "number"
+      ? me.challenges.teamDamagePercentage
+      : teamDamage > 0
+        ? (me.totalDamageDealtToChampions ?? 0) / teamDamage
+        : 0;
+
+  const teammates: MatchTeammate[] = team
+    .filter((p) => p.puuid !== puuid)
+    .map((p) => {
+      const c = championMap[p.championId];
+      const name = p.riotIdGameName ? `${p.riotIdGameName}#${p.riotIdTagline ?? ""}` : p.summonerName ?? "";
+      return { name, championId: p.championId, champion: c?.name ?? p.championName ?? `Champion ${p.championId}` };
+    });
+
+  const queueId: number = info.queueId ?? 0;
+  const createdAt: number = info.gameCreation ?? 0;
+
+  return {
+    matchId: matchData.metadata?.matchId ?? "",
+    puuid,
+    queueId,
+    queueLabel: queueLabel(queueId, info.gameMode),
+    gameMode: info.gameMode ?? "",
+    ranked: RANKED_QUEUES.has(queueId),
+
+    championId: me.championId,
+    champion: champ?.name ?? me.championName ?? `Champion ${me.championId}`,
+    championKey: champ?.id ?? me.championName ?? "",
+    role: normalizeRole(me.teamPosition || me.individualPosition),
+
+    win: !!me.win,
+    remake: !!me.gameEndedInEarlySurrender || duration < 240,
+
+    kills: me.kills ?? 0,
+    deaths: me.deaths ?? 0,
+    assists: me.assists ?? 0,
+    cs,
+    csPerMin: Math.round((cs / minutes) * 10) / 10,
+    gold: me.goldEarned ?? 0,
+    damage: me.totalDamageDealtToChampions ?? 0,
+    damageTaken: me.totalDamageTaken ?? 0,
+    visionScore: me.visionScore ?? 0,
+    killParticipation: Math.max(0, Math.min(1, kp)),
+    damageShare: Math.max(0, Math.min(1, damageShare)),
+    largestMultiKill: me.largestMultiKill ?? 0,
+    pentaKills: me.pentaKills ?? 0,
+    quadraKills: me.quadraKills ?? 0,
+    tripleKills: me.tripleKills ?? 0,
+    firstBlood: !!me.firstBloodKill,
+
+    duration,
+    createdAt,
+    endedAt: info.gameEndTimestamp ?? createdAt + duration * 1000,
+
+    teammates,
   };
-  averageCS: number;
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+export interface FetchStatsOptions {
+  /** Number of recent matches to look at (default 20) */
+  count?: number;
+  /** Ignore the freshness TTL and refetch the match list */
+  force?: boolean;
+  onProgress?: (done: number, total: number) => void;
 }
 
-export async function fetchSummonerData(
-  summonerName: string,
-  region: Region
-): Promise<RiotSummonerData> {
-  if (RIOT_API_KEY === "RGAPI-your-api-key-here") {
-    throw new Error(
-      "Please add your Riot API key in src/lib/riot-api.ts. Get one from https://developer.riotgames.com/"
-    );
+/**
+ * Loads recent matches + mastery for an account. Match details are served from the
+ * immutable match cache whenever possible, so a refresh only costs the match-id list
+ * plus the matches played since the last visit.
+ */
+export async function fetchAccountStats(puuid: string, region: Region, options: FetchStatsOptions = {}): Promise<AccountStats> {
+  const count = options.count ?? 20;
+  const cached = statsCache.get(puuid);
+  if (!options.force && isStatsFresh(cached)) {
+    return cached!;
   }
 
+  const routing = REGION_ROUTING[region];
+  const platform = REGION_PLATFORM[region];
+  const championMap = getChampionMap();
+
+  let mastery: ChampionMastery[] = cached?.mastery ?? [];
   try {
-    const routing = REGION_ROUTING[region];
-    const platform = REGION_PLATFORM[region];
-
-    // 1) Get account by Riot ID → PUUID
-    const [gameName, tagLineFallback] = summonerName.split("#");
-    const tagLine = tagLineFallback || region; // fallback simple si pas de tag
-    const accountUrl = `https://${routing}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(
-      gameName
-    )}/${encodeURIComponent(tagLine)}`;
-
-    const accountResponse = await rateLimitedFetch(accountUrl, {
-      headers: { "X-Riot-Token": RIOT_API_KEY },
+    const masteryData = await riotJson<
+      { championId: number; championLevel: number; championPoints: number; lastPlayTime?: number }[]
+    >(`https://${platform}.api.riotgames.com/lol/champion-mastery/v4/champion-masteries/by-puuid/${puuid}/top?count=7`);
+    mastery = masteryData.map((m) => {
+      const champ = championMap[m.championId];
+      return {
+        championId: m.championId,
+        championLevel: m.championLevel,
+        championPoints: m.championPoints,
+        championName: champ?.name ?? `Champion ${m.championId}`,
+        championKey: champ?.id,
+        championIcon: champ?.id ? getChampionIconUrl(champ.id) : undefined,
+        lastPlayTime: m.lastPlayTime,
+      };
     });
-    if (!accountResponse.ok) {
-      throw new Error(`Summoner not found: ${accountResponse.status} ${accountResponse.statusText}`);
-    }
-    const accountData = await accountResponse.json();
-    const puuid: string = accountData.puuid;
-
-    // 2) Get summoner (profile icon, etc.) from PUUID
-    const summonerUrl = `https://${platform}.api.riotgames.com/lol/summoner/v4/summoners/by-puuid/${puuid}`;
-    const summonerResponse = await rateLimitedFetch(summonerUrl, {
-      headers: { "X-Riot-Token": RIOT_API_KEY },
-    });
-    if (!summonerResponse.ok) {
-      throw new Error(`Failed to fetch summoner data: ${summonerResponse.status} ${summonerResponse.statusText}`);
-    }
-    const summonerData = await summonerResponse.json();
-
-    // 3) Get ranked entries BY **PUUID** (✅ new endpoint)
-    const rankedUrl = `https://${platform}.api.riotgames.com/lol/league/v4/entries/by-puuid/${puuid}`;
-    const rankedResponse = await rateLimitedFetch(rankedUrl, {
-      headers: { "X-Riot-Token": RIOT_API_KEY },
-    });
-    if (!rankedResponse.ok) {
-      throw new Error(`Failed to fetch ranked data: ${rankedResponse.status} ${rankedResponse.statusText}`);
-    }
-    const rankedData: RankedEntry[] = await rankedResponse.json();
-
-    const soloQueue = rankedData.find(
-      (queue: any) => queue.queueType === "RANKED_SOLO_5x5"
-    );
-    const flexQueue = rankedData.find(
-      (queue: any) => queue.queueType === "RANKED_FLEX_SR"
-    );
-
-    const soloGames = soloQueue ? (soloQueue.wins ?? 0) + (soloQueue.losses ?? 0) : 0;
-    const flexGames = flexQueue ? (flexQueue.wins ?? 0) + (flexQueue.losses ?? 0) : 0;
-
-    // Data Dragon profile icon (version dynamique)
-    const iconUrl = getProfileIconUrl(summonerData.profileIconId);
-
-    return {
-      summonerName: `${accountData.gameName}#${accountData.tagLine}`,
-      iconUrl,
-
-      // SOLOQ
-      soloRankTier: soloQueue?.tier ?? "Unranked",
-      soloRankDivision: soloQueue?.rank ?? undefined,
-      soloGamesCount: soloGames,
-      soloLeaguePoints: soloQueue?.leaguePoints ?? 0,
-
-      // FLEX
-      flexRankTier: flexQueue?.tier ?? "Unranked",
-      flexRankDivision: flexQueue?.rank ?? undefined,
-      flexGamesCount: flexGames,
-      flexLeaguePoints: flexQueue?.leaguePoints ?? 0,
-    };
   } catch (error) {
-    console.error("Riot API Error:", error);
-    throw error;
+    const err = toRiotError(error);
+    if (err.kind === "invalid-key" || err.kind === "network") throw err;
+    console.warn("[riot-api] Mastery unavailable:", err.message);
   }
+
+  const matchIds = await riotJson<string[]>(
+    `https://${routing}.api.riotgames.com/lol/match/v5/matches/by-puuid/${puuid}/ids?start=0&count=${count}`,
+  );
+
+  const missing = matchIds.filter((id) => !matchCache.has(id));
+  let partial = false;
+  let done = matchIds.length - missing.length;
+  options.onProgress?.(done, matchIds.length);
+
+  const BATCH = 4;
+  for (let i = 0; i < missing.length && !partial; i += BATCH) {
+    const batch = missing.slice(i, i + BATCH);
+    const results = await Promise.all(
+      batch.map(async (id) => {
+        try {
+          const data = await riotJson<unknown>(`https://${routing}.api.riotgames.com/lol/match/v5/matches/${id}`);
+          const summary = summarizeMatch(data, puuid, championMap);
+          if (summary) matchCache.set(summary);
+          return "ok" as const;
+        } catch (error) {
+          const err = toRiotError(error);
+          if (err.kind === "rate-limited" || err.kind === "invalid-key" || err.kind === "network") {
+            partial = true;
+            if (err.kind !== "rate-limited") throw err;
+          }
+          return "skip" as const;
+        }
+      }),
+    );
+    done += results.length;
+    options.onProgress?.(Math.min(done, matchIds.length), matchIds.length);
+  }
+
+  const matches = matchIds.map((id) => matchCache.get(id)).filter((m): m is MatchSummary => !!m);
+  return statsCache.set({ puuid, fetchedAt: Date.now(), matches, mastery, partial });
 }
 
-// Champion data - utilise le service DDragon centralisé
-async function getChampionData(): Promise<Record<number, { name: string; id: string }>> {
-  return getChampionMap();
-}
-
-export async function fetchDetailedStats(
-  summonerName: string,
-  region: Region
-): Promise<DetailedStats> {
-  try {
-    const routing = REGION_ROUTING[region];
-    const platform = REGION_PLATFORM[region];
-
-    // 1) Get PUUID
-    const [gameName, tagLineFallback] = summonerName.split("#");
-    const tagLine = tagLineFallback || region;
-    const accountUrl = `https://${routing}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(
-      gameName
-    )}/${encodeURIComponent(tagLine)}`;
-
-    const accountResponse = await rateLimitedFetch(accountUrl, {
-      headers: { "X-Riot-Token": RIOT_API_KEY },
-    });
-    if (!accountResponse.ok) {
-      throw new Error(`Summoner not found: ${accountResponse.status}`);
-    }
-    const accountData = await accountResponse.json();
-    const puuid: string = accountData.puuid;
-
-    // Get champion data for mapping
-    const championData = await getChampionData();
-
-    // 2) Fetch Champion Mastery (top 5)
-    const masteryUrl = `https://${platform}.api.riotgames.com/lol/champion-mastery/v4/champion-masteries/by-puuid/${puuid}/top?count=5`;
-    const masteryResponse = await rateLimitedFetch(masteryUrl, {
-      headers: { "X-Riot-Token": RIOT_API_KEY },
-    });
-
-    let championMastery: ChampionMastery[] = [];
-    if (masteryResponse.ok) {
-      const masteryData = await masteryResponse.json();
-      championMastery = masteryData.map((m: any) => {
-        const champ = championData[m.championId];
-        return {
-          championId: m.championId,
-          championLevel: m.championLevel,
-          championPoints: m.championPoints,
-          championName: champ?.name || `Champion ${m.championId}`,
-          championIcon: champ?.id ? getChampionIconUrl(champ.id) : undefined
-        };
-      });
-    }
-
-    // 3) Fetch Match History
-    // Get current season start timestamp (Season 2025 started January 9, 2025)
-    const season2025Start = new Date('2025-01-09').getTime();
-
-    // Fetch only 30 matches for faster loading (good balance between stats accuracy and speed)
-    const matchIdsUrl = `https://${routing}.api.riotgames.com/lol/match/v5/matches/by-puuid/${puuid}/ids?start=0&count=30&startTime=${Math.floor(season2025Start / 1000)}`;
-    const matchIdsResponse = await rateLimitedFetch(matchIdsUrl, {
-      headers: { "X-Riot-Token": RIOT_API_KEY },
-    });
-
-    let matchHistory: MatchHistoryEntry[] = [];
-    let totalKills = 0;
-    let totalDeaths = 0;
-    let totalAssists = 0;
-    let totalCS = 0;
-    let wins = 0;
-    let losses = 0;
-
-    if (matchIdsResponse.ok) {
-      const matchIds: string[] = await matchIdsResponse.json();
-
-      // Fetch matches in batches to respect rate limits and improve performance
-      const BATCH_SIZE = 10; // Process 10 matches at a time for faster loading
-      const allMatches: MatchHistoryEntry[] = [];
-
-      for (let i = 0; i < matchIds.length; i += BATCH_SIZE) {
-        const batch = matchIds.slice(i, i + BATCH_SIZE);
-
-        const batchPromises = batch.map(async (matchId) => {
-          const matchUrl = `https://${routing}.api.riotgames.com/lol/match/v5/matches/${matchId}`;
-          const matchResponse = await rateLimitedFetch(matchUrl, {
-            headers: { "X-Riot-Token": RIOT_API_KEY },
-          });
-
-          if (!matchResponse.ok) return null;
-
-          const matchData = await matchResponse.json();
-          const participant = matchData.info.participants.find((p: any) => p.puuid === puuid);
-
-          if (!participant) return null;
-
-          const champ = championData[participant.championId];
-          const win = participant.win;
-          const cs = participant.totalMinionsKilled + participant.neutralMinionsKilled;
-
-          if (win) wins++;
-          else losses++;
-
-          totalKills += participant.kills;
-          totalDeaths += participant.deaths;
-          totalAssists += participant.assists;
-          totalCS += cs;
-
-          return {
-            matchId,
-            champion: champ?.name || `Champion ${participant.championId}`,
-            championIcon: champ?.id ? getChampionIconUrl(champ.id) : '',
-            win,
-            kills: participant.kills,
-            deaths: participant.deaths,
-            assists: participant.assists,
-            gameMode: matchData.info.gameMode,
-            gameDuration: matchData.info.gameDuration,
-            timestamp: matchData.info.gameCreation,
-            cs
-          };
-        });
-
-        const batchResults = await Promise.all(batchPromises);
-        allMatches.push(...batchResults.filter((m): m is MatchHistoryEntry => m !== null));
-      }
-
-      // Keep only first 10 for display in history
-      matchHistory = allMatches.slice(0, 10);
-    }
-
-    // Calculate averages based on ALL matches, not just the 10 displayed
-    const totalGamesPlayed = wins + losses;
-    const gamesPlayed = totalGamesPlayed || 1;
-    const avgKills = totalKills / gamesPlayed;
-    const avgDeaths = totalDeaths / gamesPlayed || 1;
-    const avgAssists = totalAssists / gamesPlayed;
-    const avgCS = totalCS / gamesPlayed;
-    const kdaRatio = (avgKills + avgAssists) / avgDeaths;
-
-    const total = wins + losses;
-    const winrate = total > 0 ? (wins / total) * 100 : 0;
-
-    return {
-      championMastery,
-      matchHistory,
-      winrate: {
-        wins,
-        losses,
-        total,
-        percentage: winrate
-      },
-      averageKDA: {
-        kills: avgKills,
-        deaths: avgDeaths,
-        assists: avgAssists,
-        ratio: kdaRatio
-      },
-      averageCS: avgCS
-    };
-  } catch (error) {
-    console.error("Failed to fetch detailed stats:", error);
-    throw error;
-  }
+export function getCachedStats(puuid: string | undefined): AccountStats | undefined {
+  return puuid ? statsCache.get(puuid) : undefined;
 }

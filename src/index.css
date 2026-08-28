@@ -2,141 +2,166 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
-All colors MUST be HSL.
-*/
+/* =====================================================================
+   Summoner Vault design tokens — "Hextech vault"
+   All colors are HSL triplets consumed as hsl(var(--token)).
+   The app is dark-first; theme classes only shift the ground hue.
+   ===================================================================== */
 
 @layer base {
-  /* ========== THEME SYSTEM (dpm-like) ========== */
-:root {
-  --background: 0 0% 100%;
-  --foreground: 222 47% 10%;
+  :root,
+  .dark {
+    /* Ground & surfaces */
+    --background: 224 40% 7%;
+    --foreground: 216 40% 95%;
 
-  --card: 0 0% 100%;
-  --card-foreground: 222 47% 10%;
+    --card: 221 41% 12%;
+    --card-foreground: 216 40% 95%;
 
-  --popover: 0 0% 100%;
-  --popover-foreground: 222 47% 10%;
+    --popover: 221 41% 11%;
+    --popover-foreground: 216 40% 95%;
 
-  --border: 214 32% 91%;
-  --input: 214 32% 91%;
+    --elevated: 221 40% 16%;
 
-  --primary: 222 84% 56%;
-  --primary-foreground: 0 0% 100%;
+    --border: 222 30% 20%;
+    --input: 222 30% 22%;
 
-  --secondary: 210 40% 96%;
-  --secondary-foreground: 222 47% 17%;
+    /* Interactive — hextech teal */
+    --primary: 188 72% 47%;
+    --primary-foreground: 224 40% 7%;
 
-  --muted: 210 40% 96%;
-  --muted-foreground: 215 16% 47%;
+    --secondary: 221 40% 16%;
+    --secondary-foreground: 216 40% 95%;
 
-  --accent: 210 40% 96%;
-  --accent-foreground: 222 47% 17%;
+    --muted: 221 35% 16%;
+    --muted-foreground: 220 20% 65%;
 
-  --destructive: 0 84% 60%;
-  --destructive-foreground: 0 0% 100%;
+    --accent: 221 40% 18%;
+    --accent-foreground: 216 40% 95%;
 
-  --ring: 222 84% 56%;
+    --destructive: 358 75% 58%;
+    --destructive-foreground: 0 0% 100%;
 
-  --radius: 0.75rem;
+    --ring: 188 72% 47%;
 
-  --card-shadow: 0 10px 20px rgba(0,0,0,0.05);
-  --card-shadow-hover: 0 15px 30px rgba(0,0,0,0.1);
-}
+    /* Earned value — brass */
+    --brass: 42 59% 60%;
+    --brass-foreground: 224 40% 7%;
 
-/* ========== DARK MODE — inspired by dpm.lol ========== */
-.dark {
-  --background: 230 35% 7%;
-  --foreground: 220 30% 96%;
+    /* Status */
+    --win: 148 58% 52%;
+    --loss: 358 83% 65%;
+    --warning: 38 92% 50%;
+    --caution: 48 90% 55%;
+    --info: 205 85% 66%;
 
-  --card: 230 32% 12%;
-  --card-foreground: 220 30% 96%;
+    /* Tier identity colors (the game's own conventions) */
+    --tier-unranked: 220 12% 45%;
+    --tier-iron: 0 0% 55%;
+    --tier-bronze: 24 45% 48%;
+    --tier-silver: 205 12% 66%;
+    --tier-gold: 43 74% 55%;
+    --tier-platinum: 176 55% 48%;
+    --tier-emerald: 152 60% 42%;
+    --tier-diamond: 207 85% 66%;
+    --tier-master: 276 60% 64%;
+    --tier-grandmaster: 2 70% 56%;
+    --tier-challenger: 196 90% 60%;
 
-  --popover: 230 32% 12%;
-  --popover-foreground: 220 30% 96%;
+    /* Legacy aliases (kept for the RankBadge component) */
+    --rank-iron: var(--tier-iron);
+    --rank-bronze: var(--tier-bronze);
+    --rank-silver: var(--tier-silver);
+    --rank-gold: var(--tier-gold);
+    --rank-platinum: var(--tier-platinum);
+    --rank-emerald: var(--tier-emerald);
+    --rank-diamond: var(--tier-diamond);
+    --rank-master: var(--tier-master);
+    --rank-grandmaster: var(--tier-grandmaster);
+    --rank-challenger: var(--tier-challenger);
 
-  --border: 230 25% 20%;
-  --input: 230 25% 20%;
+    --radius: 0.75rem;
 
-  --primary: 195 90% 60%;
-  --primary-foreground: 210 40% 8%;
+    --card-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 24px rgba(0, 0, 0, 0.35);
+    --card-shadow-hover: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 14px 36px rgba(0, 0, 0, 0.45);
 
-  --secondary: 232 30% 18%;
-  --secondary-foreground: 220 30% 96%;
+    /* Charts */
+    --chart-grid: 222 30% 18%;
+    --chart-axis: 222 25% 30%;
+  }
 
-  --muted: 230 20% 20%;
-  --muted-foreground: 230 15% 65%;
+  /* ---------- Background themes (hue shifts only) ---------- */
+  .dark.theme-darker {
+    --background: 0 0% 4%;
+    --card: 0 0% 8%;
+    --popover: 0 0% 7%;
+    --elevated: 0 0% 12%;
+    --border: 0 0% 15%;
+    --input: 0 0% 17%;
+    --secondary: 0 0% 12%;
+    --muted: 0 0% 12%;
+    --accent: 0 0% 14%;
+    --chart-grid: 0 0% 14%;
+  }
 
-  --accent: 200 90% 60%;
-  --accent-foreground: 210 40% 8%;
+  .dark.theme-blue {
+    --background: 220 50% 8%;
+    --card: 220 45% 12%;
+    --popover: 220 45% 11%;
+    --elevated: 220 42% 16%;
+    --border: 220 40% 19%;
+    --input: 220 40% 21%;
+    --secondary: 220 40% 16%;
+    --muted: 220 35% 16%;
+    --accent: 220 40% 18%;
+    --primary: 210 100% 62%;
+    --ring: 210 100% 62%;
+    --chart-grid: 220 40% 17%;
+  }
 
-  --destructive: 0 72% 55%;
-  --destructive-foreground: 210 40% 98%;
+  .dark.theme-purple {
+    --background: 270 40% 8%;
+    --card: 270 35% 12%;
+    --popover: 270 35% 11%;
+    --elevated: 270 32% 16%;
+    --border: 270 30% 19%;
+    --input: 270 30% 21%;
+    --secondary: 270 30% 16%;
+    --muted: 270 25% 16%;
+    --accent: 270 30% 18%;
+    --primary: 280 80% 68%;
+    --ring: 280 80% 68%;
+    --chart-grid: 270 30% 17%;
+  }
 
-  --ring: 195 90% 60%;
+  .dark.theme-green {
+    --background: 150 40% 6%;
+    --card: 150 35% 10%;
+    --popover: 150 35% 9%;
+    --elevated: 150 32% 14%;
+    --border: 150 30% 17%;
+    --input: 150 30% 19%;
+    --secondary: 150 30% 14%;
+    --muted: 150 25% 14%;
+    --accent: 150 30% 16%;
+    --primary: 160 70% 50%;
+    --ring: 160 70% 50%;
+    --chart-grid: 150 30% 15%;
+  }
 
-  --card-shadow: 0 30px 60px rgba(0,0,0,0.45);
-  --card-shadow-hover: 0 45px 80px rgba(0,0,0,0.65);
-}
-
-/* ========== BACKGROUND THEMES ========== */
-/* Theme: Darker (pure black) */
-.dark.theme-darker {
-  --background: 0 0% 4%;
-  --card: 0 0% 8%;
-  --popover: 0 0% 8%;
-  --border: 0 0% 15%;
-  --input: 0 0% 15%;
-  --secondary: 0 0% 12%;
-  --muted: 0 0% 12%;
-}
-
-/* Theme: Blue */
-.dark.theme-blue {
-  --background: 220 50% 8%;
-  --card: 220 45% 12%;
-  --popover: 220 45% 12%;
-  --border: 220 40% 18%;
-  --input: 220 40% 18%;
-  --secondary: 220 40% 15%;
-  --muted: 220 35% 15%;
-  --primary: 210 100% 60%;
-  --accent: 210 100% 60%;
-  --ring: 210 100% 60%;
-}
-
-/* Theme: Purple */
-.dark.theme-purple {
-  --background: 270 40% 8%;
-  --card: 270 35% 12%;
-  --popover: 270 35% 12%;
-  --border: 270 30% 18%;
-  --input: 270 30% 18%;
-  --secondary: 270 30% 15%;
-  --muted: 270 25% 15%;
-  --primary: 280 80% 65%;
-  --accent: 280 80% 65%;
-  --ring: 280 80% 65%;
-}
-
-/* Theme: Green */
-.dark.theme-green {
-  --background: 150 40% 6%;
-  --card: 150 35% 10%;
-  --popover: 150 35% 10%;
-  --border: 150 30% 16%;
-  --input: 150 30% 16%;
-  --secondary: 150 30% 13%;
-  --muted: 150 25% 13%;
-  --primary: 160 70% 50%;
-  --accent: 160 70% 50%;
-  --ring: 160 70% 50%;
-}
-
-/* Theme: Custom (uses CSS variable set by JS) */
-.dark.theme-custom {
-  --background: var(--custom-bg-h, 230) var(--custom-bg-s, 35%) var(--custom-bg-l, 7%);
-}
+  /* Custom: JS sets --custom-bg-h/s/l; surfaces derive from the ground. */
+  .dark.theme-custom {
+    --background: var(--custom-bg-h, 224) var(--custom-bg-s, 40%) var(--custom-bg-l, 7%);
+    --card: var(--custom-bg-h, 224) var(--custom-bg-s, 40%) calc(var(--custom-bg-l, 7%) + 5%);
+    --popover: var(--custom-bg-h, 224) var(--custom-bg-s, 40%) calc(var(--custom-bg-l, 7%) + 4%);
+    --elevated: var(--custom-bg-h, 224) var(--custom-bg-s, 40%) calc(var(--custom-bg-l, 7%) + 9%);
+    --border: var(--custom-bg-h, 224) calc(var(--custom-bg-s, 40%) * 0.75) calc(var(--custom-bg-l, 7%) + 13%);
+    --input: var(--custom-bg-h, 224) calc(var(--custom-bg-s, 40%) * 0.75) calc(var(--custom-bg-l, 7%) + 15%);
+    --secondary: var(--custom-bg-h, 224) var(--custom-bg-s, 40%) calc(var(--custom-bg-l, 7%) + 9%);
+    --muted: var(--custom-bg-h, 224) calc(var(--custom-bg-s, 40%) * 0.85) calc(var(--custom-bg-l, 7%) + 9%);
+    --accent: var(--custom-bg-h, 224) var(--custom-bg-s, 40%) calc(var(--custom-bg-l, 7%) + 11%);
+    --chart-grid: var(--custom-bg-h, 224) calc(var(--custom-bg-s, 40%) * 0.75) calc(var(--custom-bg-l, 7%) + 11%);
+  }
 }
 
 @layer base {
@@ -144,20 +169,137 @@ All colors MUST be HSL.
     @apply border-border;
   }
 
+  html {
+    color-scheme: dark;
+  }
+
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
+    font-family: "Inter Variable", Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-feature-settings: "cv11", "ss01", "calt";
+    overflow-x: hidden;
+  }
+
+  ::selection {
+    background: hsl(var(--primary) / 0.35);
+  }
+
+  /* Recessive scrollbars — this is a desktop app, keep chrome quiet */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--border)) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: hsl(var(--border));
+    border: 3px solid transparent;
+    background-clip: padding-box;
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: hsl(var(--muted-foreground) / 0.5);
+    background-clip: padding-box;
+    border: 3px solid transparent;
+  }
+}
+
+@layer components {
+  .font-display {
+    font-family: "Sora Variable", Sora, "Inter Variable", Inter, system-ui, sans-serif;
+    letter-spacing: -0.01em;
+  }
+
+  .tnum {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Card surface used across pages */
+  .surface {
+    @apply rounded-xl border border-border bg-card shadow-card;
+  }
+
+  .surface-muted {
+    @apply rounded-xl border border-border/60 bg-card/60;
+  }
+
+  /* Eyebrow label: small caps-ish section markers */
+  .eyebrow {
+    @apply text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground;
+  }
+
+  /* Keyboard hint */
+  .kbd {
+    @apply inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-elevated px-1.5 font-mono text-[10px] font-medium text-muted-foreground;
+  }
+
+  /* Tier spine on account rows */
+  .tier-spine {
+    box-shadow: inset 3px 0 0 0 hsl(var(--spine, var(--tier-unranked)));
+  }
+
+  /* Entrance for list rows (once, reduced-motion safe) */
+  @media (prefers-reduced-motion: no-preference) {
+    .row-enter {
+      animation: fade-up 0.35s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+    }
+  }
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 hsl(var(--win) / 0.55);
+  }
+  60% {
+    box-shadow: 0 0 0 6px hsl(var(--win) / 0);
+  }
+}
+
+@keyframes indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
   }
 }
 
 /* ========== ONBOARDING ANIMATIONS ========== */
 @keyframes onboarding-arrow-bounce {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-10px); }
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
 }
 
 @keyframes onboarding-spotlight-pulse {
-  0%, 100% { opacity: 0.85; }
-  50% { opacity: 0.75; }
+  0%,
+  100% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 0.75;
+  }
 }
 
 @keyframes onboarding-tooltip-enter {
@@ -181,4 +323,12 @@ All colors MUST be HSL.
 
 .onboarding-tooltip {
   animation: onboarding-tooltip-enter 0.3s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onboarding-arrow,
+  .onboarding-overlay,
+  .onboarding-tooltip {
+    animation: none;
+  }
 }

@@ -17,6 +17,11 @@ const API_CHANNELS = {
   encryptAccount: "encrypt:account",
   decryptAccount: "decrypt:account",
   appQuit: "app:quit",
+  appVersionGet: "app:version:get",
+  clientRefresh: "lol:client:refresh",
+  clientLogout: "lol:client:logout",
+  clientStatusGet: "lol:client-status:get",
+  clientStatus: "lol:client-status",
   setAvailability: "lol:set-availability",
   rankedStatsGet: "lol:ranked-stats:get",
   decayInfoGet: "lol:decay-info:get",
@@ -32,6 +37,19 @@ const API_CHANNELS = {
   accountsDelete: "accounts:delete",
   accountsMigrate: "accounts:migrate-from-localstorage",
 };
+
+function subscribe(channel, callback) {
+  if (typeof callback !== "function") {
+    return undefined;
+  }
+  const listener = (_event, payload) => {
+    callback(payload);
+  };
+  ipcRenderer.on(channel, listener);
+  return () => {
+    ipcRenderer.removeListener(channel, listener);
+  };
+}
 
 contextBridge.exposeInMainWorld("api", {
   selectLeaguePath() {
@@ -67,53 +85,32 @@ contextBridge.exposeInMainWorld("api", {
   quitApp() {
     return ipcRenderer.invoke(API_CHANNELS.appQuit);
   },
+  getAppVersion() {
+    return ipcRenderer.invoke(API_CHANNELS.appVersionGet);
+  },
+  refreshClient() {
+    return ipcRenderer.invoke(API_CHANNELS.clientRefresh);
+  },
+  logoutClient() {
+    return ipcRenderer.invoke(API_CHANNELS.clientLogout);
+  },
+  getClientStatus() {
+    return ipcRenderer.invoke(API_CHANNELS.clientStatusGet);
+  },
+  onClientStatus(callback) {
+    return subscribe(API_CHANNELS.clientStatus, callback);
+  },
   setAvailability(status) {
     return ipcRenderer.invoke(API_CHANNELS.setAvailability, status);
   },
   onLoginStatus(callback) {
-    if (typeof callback !== "function") {
-      return undefined;
-    }
-
-    const listener = (_event, payload) => {
-      callback(payload);
-    };
-
-    ipcRenderer.on(API_CHANNELS.loginStatus, listener);
-
-    return () => {
-      ipcRenderer.removeListener(API_CHANNELS.loginStatus, listener);
-    };
+    return subscribe(API_CHANNELS.loginStatus, callback);
   },
   onReadyStatus(callback) {
-    if (typeof callback !== "function") {
-      return undefined;
-    }
-
-    const listener = (_event, payload) => {
-      callback(payload);
-    };
-
-    ipcRenderer.on(API_CHANNELS.readyStatus, listener);
-
-    return () => {
-      ipcRenderer.removeListener(API_CHANNELS.readyStatus, listener);
-    };
+    return subscribe(API_CHANNELS.readyStatus, callback);
   },
   onChampionSelectStatus(callback) {
-    if (typeof callback !== "function") {
-      return undefined;
-    }
-
-    const listener = (_event, payload) => {
-      callback(payload);
-    };
-
-    ipcRenderer.on(API_CHANNELS.championSelectStatus, listener);
-
-    return () => {
-      ipcRenderer.removeListener(API_CHANNELS.championSelectStatus, listener);
-    };
+    return subscribe(API_CHANNELS.championSelectStatus, callback);
   },
   setChampionSelectSettings(settings) {
     return ipcRenderer.invoke(API_CHANNELS.championSelectSetSettings, settings);
@@ -131,19 +128,7 @@ contextBridge.exposeInMainWorld("api", {
     return ipcRenderer.invoke(API_CHANNELS.decayInfoWithSummonerGet);
   },
   onDecayUpdate(callback) {
-    if (typeof callback !== "function") {
-      return undefined;
-    }
-
-    const listener = (_event, payload) => {
-      callback(payload);
-    };
-
-    ipcRenderer.on(API_CHANNELS.decayUpdate, listener);
-
-    return () => {
-      ipcRenderer.removeListener(API_CHANNELS.decayUpdate, listener);
-    };
+    return subscribe(API_CHANNELS.decayUpdate, callback);
   },
   getBackground() {
     return ipcRenderer.invoke(API_CHANNELS.backgroundGet);

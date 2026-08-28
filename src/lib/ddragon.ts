@@ -19,7 +19,7 @@ interface DDragonState {
 }
 
 // State global
-let state: DDragonState = {
+const state: DDragonState = {
   version: null,
   champions: STATIC_CHAMPIONS,
   championMap: {},
@@ -106,7 +106,7 @@ async function fetchChampions(version: string): Promise<{
 
   try {
     const response = await fetch(
-      `${DDRAGON_BASE}/cdn/${version}/data/fr_FR/champion.json`
+      `${DDRAGON_BASE}/cdn/${version}/data/en_US/champion.json`
     );
     if (!response.ok) {
       throw new Error(`Failed to fetch champions: ${response.status}`);
@@ -117,7 +117,7 @@ async function fetchChampions(version: string): Promise<{
     const champions: Champion[] = [];
     const championMap: Record<number, { name: string; id: string }> = {};
 
-    Object.values(data.data).forEach((champ: any) => {
+    Object.values(data.data as Record<string, { key: string; name: string; id: string }>).forEach((champ) => {
       const id = parseInt(champ.key);
       champions.push({
         id,

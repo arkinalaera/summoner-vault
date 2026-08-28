@@ -1,206 +1,75 @@
-# LoL Account Manager 🎮
+# Summoner Vault 🗝️
 
-A powerful desktop application to manage multiple League of Legends accounts, track ranked progression, and automate game client interactions.
+A desktop vault for your League of Legends accounts: ranks and LP history, decay watch, one-click login, champion-select automation and per-account statistics — all stored locally, credentials encrypted.
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
-![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)
-
-## 📋 Table of Contents
-
-- [Features](#-features)
-- [Screenshots](#-screenshots)
-- [Installation](#-installation)
-- [Configuration](#-configuration)
-- [Usage](#-usage)
-- [Riot API Key](#-riot-api-key)
-- [Technologies](#-technologies)
-- [Development](#-development)
-- [Building](#-building)
-- [Contributing](#-contributing)
-- [License](#-license)
+![Platform](https://img.shields.io/badge/platform-Windows-lightgrey.svg)
 
 ## ✨ Features
 
-### Account Management
-- 📁 **Store Multiple Accounts**: Manage unlimited League of Legends accounts with credentials
-- 🔍 **Search & Filter**: Find accounts quickly by name, rank, or region
-- 📊 **Rank Tracking**: Automatic synchronization of Solo Queue and Flex Queue ranks
-- 🌍 **Multi-Region Support**: All Riot regions (EUW, EUNE, NA, KR, BR, LAN, LAS, OCE, JP, RU, TR)
-- 📝 **Notes**: Add custom notes to each account
-- 🎨 **Visual Rank Badges**: Beautiful rank icons from Iron to Challenger
+### The vault
+- **Every account at a glance** — Riot ID, label, tags, level, Solo/Duo and Flex rank with LP, winrate, hot-streak flag and decay countdown per queue.
+- **Overview strip** — top account, LP gained this week, average winrate and decay watch.
+- **Search, filter, sort** — by name/label/tag/note, tier, region, tag; sort by rank, LP this week, winrate, decay urgency, recent activity or your own drag-and-drop order.
+- **Live client status** — see which account is signed in to the League client (the row lights up), change your online status, reload a stuck client or sign out.
+- **Keyboard shortcuts** — `Ctrl K` search, `Ctrl N` add account, `Ctrl R` sync all.
 
-### Automation
-- 🚀 **One-Click Login**: Automated account switching with credential auto-fill
-- ✅ **Auto-Accept Matches**: Automatically accept queue pop using LCU API
-- 🔄 **Auto-Refresh**: Ranks update automatically on startup (with smart caching)
-- ⏱️ **Rate Limiting**: Built-in request throttling to respect Riot API limits
+### Per-account statistics
+- **Rank history** — every sync records a snapshot; an LP-over-time chart with peak and net change, plus a 7-day delta and sparkline on each row.
+- **Recent form** — last 10 results, current streak, longest win streak, role breakdown.
+- **Champions** — games, winrate, KDA, CS/min and damage per champion; top mastery.
+- **Matches** — role, queue, KDA, kill participation, CS/min, damage share, vision, gold, multi-kills, first blood and a performance score with an **MVP** badge.
+- **Highlights & duos** — best KDA, most kills, most damage, best farming, longest game, biggest multi-kill; teammates you queue with most.
+- **Insights page** — your accounts as a ladder, tier distribution, decay watchlist and records across the whole vault.
 
-### User Interface
-- 🌙 **Dark Theme**: Eye-friendly dark mode optimized for gaming
-- 🖱️ **Drag & Drop**: Reorder accounts by dragging
-- 🔔 **Real-time Status**: Live login status and match queue notifications
-- 📱 **Responsive Design**: Modern UI built with React and Tailwind CSS
-- 🗂️ **System Tray**: Minimize to tray instead of closing
+### Automation (League client)
+- 🚀 **One-click login** with a step-by-step progress indicator.
+- ✅ **Auto accept** ready checks, even while minimised to the tray.
+- ⚔️ **Auto pick & ban** in champion select — remembered between launches.
+- ⏱️ **Decay tracking** from the client, estimated day by day, with optional system notifications 3 days before an account decays.
 
-### Performance & Security
-- 💾 **Local Storage**: All data stored locally, no cloud/external servers
-- 🔒 **Encrypted Credentials**: Account passwords stored securely
-- ⚡ **Smart Caching**: 1-hour cache to minimize API calls
-- 🔑 **Custom API Keys**: Use your own Riot API key to avoid rate limits
-
-## 📸 Screenshots
-
-> Coming soon
+### Data & safety
+- 💾 Everything stays on this computer; credentials are AES-256-GCM encrypted with a machine-bound key.
+- 📦 **Encrypted backups** — export/import the vault with a passphrase.
+- ⚡ Immutable match cache and request budgeting so the Riot API rate limits are respected; stale data is shown instantly while it refreshes.
+- 🔑 Use your own Riot API key (recommended) — clear, actionable errors when a key expires.
 
 ## 📥 Installation
 
-### Download Pre-built Binary
+### Download
+1. Grab the latest installer from the Releases page.
+2. Run it — the app minimises to the system tray instead of closing.
 
-1. Go to [Releases](https://github.com/yourusername/lol-account-manager/releases)
-2. Download the latest version for your platform:
-   - Windows: `LoL-Account-Manager-Setup.exe`
-   - macOS: `LoL-Account-Manager.dmg`
-   - Linux: `LoL-Account-Manager.AppImage`
-3. Run the installer and follow the instructions
+### Build from source
+```bash
+npm install
+npm run dev:desktop     # Vite + Electron with hot reload
+npm run build:desktop   # Windows installer in release/
+```
 
-### Build from Source
-
-See [Development](#-development) section below.
-
-## ⚙️ Configuration
-
-### First Launch
-
-On first startup, you'll be greeted with a welcome dialog asking for:
-
-1. **Riot API Key** (optional but recommended)
-   - Get a free key at [developer.riotgames.com](https://developer.riotgames.com/)
-   - Development key: Free, expires every 24 hours
-   - Production key: Permanent, requires approval
-
-2. **League of Legends Path**
-   - Navigate to Settings and select `RiotClientServices.exe`
-   - Usually located at: `C:\Riot Games\Riot Client\RiotClientServices.exe`
-
-### Settings
-
-Access settings via the ⚙️ icon in the top-right corner:
-
-- **Riot Client Path**: Path to RiotClientServices.exe (required for auto-login)
-- **Riot API Key**: Your personal API key (optional)
+## ⚙️ First launch
+1. **Riot API key** (recommended) — get one at [developer.riotgames.com](https://developer.riotgames.com/). Development keys expire every 24 hours; a registered personal product gives a permanent key. Without a key the app uses a shared, rate-limited default.
+2. **Riot client path** — in Settings › Riot client, point to `RiotClientServices.exe` (usually `C:\Riot Games\Riot Client\RiotClientServices.exe`). Required for one-click login.
+3. A short guided tour walks you through the interface. Restart it any time from Settings › Data & cache.
 
 ## 🎮 Usage
-
-### Adding Accounts
-
-1. Click **"Add Account"** button
-2. Fill in the form:
-   - **Account Name**: Display name (e.g., "Main Account")
-   - **Riot ID**: Your Riot ID (e.g., "PlayerName#EUW")
-   - **Region**: Select your region
-   - **Login/Password**: Game credentials (for auto-login)
-   - **Notes**: Optional notes
-3. Click **"Save"**
-4. The app will automatically fetch rank data from Riot API
-
-### Managing Accounts
-
-- **Edit**: Click the edit icon on any account card
-- **Delete**: Click the trash icon to remove an account
-- **Login**: Click "Login" to automatically log into the game
-- **Search**: Use the search bar to filter by name
-- **Filter**: Filter by rank or region using dropdowns
-- **Reorder**: Drag and drop accounts to reorder them
-
-### Auto-Accept Matches
-
-1. Check the **"Auto Accept"** checkbox in the header
-2. When a match is found, the app will automatically accept it
-3. Works in the background, even when minimized to tray
-
-### Refreshing Ranks
-
-- **Automatic**: Ranks refresh on startup (if older than 1 hour)
-- **Manual**: Click the 🔄 refresh button to force update all accounts
-
-## 🔑 Riot API Key
-
-### Why do I need an API key?
-
-The app uses Riot Games API to fetch:
-- Summoner profile data (icon, level)
-- Ranked statistics (tier, division, LP, games)
-- Match history metadata
-
-### Getting an API Key
-
-#### Option 1: Development Key (Quick)
-1. Go to [developer.riotgames.com](https://developer.riotgames.com/)
-2. Sign in with your Riot account
-3. Copy your development key
-4. ⚠️ **Expires every 24 hours**
-
-#### Option 2: Production Key (Recommended)
-1. Go to [developer.riotgames.com](https://developer.riotgames.com/)
-2. Click **"Register Product"**
-3. Fill out the application form:
-   - **App Name**: LoL Account Manager
-   - **Description**: Use the description from this README
-   - **Type**: Personal/Non-Commercial
-4. Wait for approval (1-2 weeks)
-5. ✅ **Permanent key with higher rate limits**
-
-### Using Your API Key
-
-1. Open **Settings** (⚙️ icon)
-2. Enter your API key in the **"Riot API Key"** field
-3. The app will automatically use your key for all requests
-
-**Without a custom key**: The app uses a shared default key with lower limits.
+- **Add account** → Riot ID (`Name#TAG`), region, client credentials, optional label, tags and notes. Rank, level and icon are fetched automatically.
+- Click a row to open its statistics; the `⋯` menu syncs, copies the Riot ID / login / password, edits or removes the account.
+- **Connect** restarts the Riot client and types the credentials — keep your hands off the keyboard and mouse until the client is signed in.
+- Accounts refresh on their own every 10 minutes; **Sync all** forces it and records a new rank snapshot.
 
 ## 🛠️ Technologies
+React 18 · TypeScript · Vite · Tailwind CSS · shadcn/ui · Recharts · Electron · Riot Games API · League Client (LCU) API · Data Dragon / Community Dragon.
 
-### Frontend
-- **React 18** - UI framework
-- **TypeScript** - Type safety
-- **Tailwind CSS** - Styling
-- **shadcn/ui** - UI components
-- **Vite** - Build tool
-
-### Backend/Desktop
-- **Electron** - Desktop framework
-- **Node.js** - Runtime environment
-- **@nut-tree-fork/nut-js** - Keyboard/mouse automation
-- **axios** - HTTP client
-
-### APIs
-- **Riot Games API** - Account data, ranks, match history
-- **League Client Update (LCU) API** - Game client automation
-- **Data Dragon** - Champion icons, rank badges
+```bash
+npm run typecheck   # tsc
+npm run lint        # eslint
+npm test            # vitest (pure logic: stats, rank history, backup, API errors…)
+npm run build && npx electron scripts/screenshot.cjs   # visual smoke test (throwaway userData + demo accounts)
+```
 
 ## ⚠️ Disclaimer
-
-**Important Notes:**
-
-1. **Auto-Login Feature**: The automated login feature uses input simulation, which may violate Riot Games' Terms of Service. Use at your own risk. The developer is not responsible for any account actions taken by Riot Games.
-
-2. **Third-Party Application**: This is an unofficial, community-made tool not endorsed by Riot Games. "League of Legends" and "Riot Games" are trademarks or registered trademarks of Riot Games, Inc.
-
-3. **No Warranty**: This software is provided "as is" without warranty of any kind.
+Summoner Vault is not endorsed by Riot Games and does not reflect the views or opinions of Riot Games or anyone officially involved in producing or managing League of Legends. The automated login uses input simulation, which may conflict with Riot's terms of service — use it at your own risk. Provided "as is", without warranty.
 
 ## 📄 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## 🙏 Acknowledgments
-
-- [Riot Games](https://www.riotgames.com/) for the API
-- [shadcn/ui](https://ui.shadcn.com/) for beautiful components
-- [Electron](https://www.electronjs.org/) for desktop framework
-- All contributors and users of this project
-
----
-
-**Made with ❤️ by the League of Legends community**
-
-**Support**: For issues or questions, please open an issue on [GitHub](https://github.com/yourusername/lol-account-manager/issues)
+MIT

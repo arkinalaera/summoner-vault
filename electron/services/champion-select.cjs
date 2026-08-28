@@ -249,7 +249,7 @@ class ChampionSelectService {
       this.sendStatus({
         step: "champion-select",
         kind: "success",
-        message: `Champion banni automatiquement.`,
+        message: "Champion banned automatically.",
         timestamp: Date.now(),
       });
     } catch (error) {
@@ -257,7 +257,7 @@ class ChampionSelectService {
       this.sendStatus({
         step: "champion-select",
         kind: "error",
-        message: `Échec du ban automatique.`,
+        message: "Automatic ban failed.",
         timestamp: Date.now(),
       });
     }
@@ -315,7 +315,7 @@ class ChampionSelectService {
       this.sendStatus({
         step: "champion-select",
         kind: "success",
-        message: `Champion pick et verrouillé automatiquement.`,
+        message: "Champion picked and locked in automatically.",
         timestamp: Date.now(),
       });
       return true;
@@ -337,7 +337,7 @@ class ChampionSelectService {
         this.sendStatus({
           step: "champion-select",
           kind: "success",
-          message: `Champion pick et verrouillé automatiquement.`,
+          message: "Champion picked and locked in automatically.",
           timestamp: Date.now(),
         });
         return true;
