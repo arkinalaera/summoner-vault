@@ -27,7 +27,7 @@ Sondage en lecture seule du client en cours d'exécution (`/help?format=Full`, 1
 
 | Action | Endpoint | Verdict |
 |---|---|---|
-| Créer un lobby custom | `POST /lol-lobby/v2/lobby` — corps `LolLobbyLobbyChangeGameDto { queueId, customGameLobby }` | ✅ |
+| Créer un lobby custom | `POST /lol-lobby/v2/lobby` — corps `LolLobbyLobbyChangeGameDto { queueId, customGameLobby }`, `queueId` = **la queue custom choisie** (3100/3110/3120/3130), jamais 0 | ✅ vérifié en exécution |
 | Configurer la partie | `LolLobbyLobbyCustomGameConfiguration { mapId, gameMode, mutators, spectatorPolicy, teamSize, maxPlayerCount }` | ✅ |
 | Inviter | `POST /lol-lobby/v2/lobby/invitations` — vecteur de `LolLobbyLobbyInvitationDto { toSummonerId, toPuuid }` | ✅ |
 | Écrire dans le chat du lobby | `POST /lol-chat/v1/conversations/{id}/messages`, conversation de type `customGame` (`…@lol-pre-game.<platform>.pvp.net`) | ✅ |
@@ -42,8 +42,10 @@ Autres contraintes établies par le sondage :
 
 - `GET /lol-summoner/v1/alias/lookup?gameName&tagLine` répond `200` avec `{"alias":{"gameName":"","tagLine":""},"puuid":""}` pour un Riot ID d'une **autre région** — la recherche par pseudo via le client ne couvre que la région du client. Le code existant ([`electron/lcu/index.cjs`](../../../electron/lcu/index.cjs), `lookupSummoner`) traite déjà ce cas comme `summoner: null`.
 - Créer un lobby **remplace** celui en cours : confirmation obligatoire si `activity.lobby` est non nul.
-- Les modes de pick de la Faille sont exposés sous des ids numériques sans libellé (map 11, `CLASSIC` : `3100`, `3110`, `3120`, `3130`). Ils devront être identifiés empiriquement (créer un lobby avec chacun, relire `gameConfig.pickType`) — voir §9.
-- La liste des configurations vient de `GET /lol-game-queues/v1/custom` (`subcategories[].mutators[]`), politiques de spectateur : `LobbyAllowed`, `FriendsAllowed`, `AllAllowed`, `NotAllowed`.
+- **`3100`/`3110`/`3120`/`3130` sont des ids de queue, pas des ids de mutator.** `GET /lol-game-queues/v1/queues` les nomme lui-même, déjà traduits : « Faille (partie personnalisée aveugle) », « … draft », « Faille (aléatoire) », « Faille (tournoi draft) ». Envoyer `queueId: 0` fait répondre `500 RPC_ERROR / INVALID_LOBBY`.
+- Le même message `INVALID_LOBBY` sert au client pour toute queue indisponible (la 430 désactivée le renvoie aussi) — il ne désigne donc pas un payload malformé.
+- **Le salon de chat du lobby n'existe pas toujours** : il n'apparaît pas pour un lobby custom solo créé par l'API, même après 12 s et fenêtre du client au premier plan. L'annonce attend le salon puis échoue proprement, et le bouton « Copy » reste le repli.
+- Politiques de spectateur : `AllAllowed`, `LobbyAllowed`, `FriendsAllowed`, `NotAllowed`.
 
 ## 4. Architecture
 
@@ -205,9 +207,9 @@ Nouvelle entrée de navigation « Customs » dans [`src/components/layout/Sideba
 
 Le roster et l'équilibrage restent pleinement utilisables client fermé ; seul le bloc Lobby se désactive.
 
-## 9. Modes de pick
+## 9. Modes de jeu
 
-Les quatre ids de la Faille (`3100`, `3110`, `3120`, `3130`) sont exposés sans libellé. Ils seront identifiés à l'implémentation en créant un lobby avec chacun et en relisant `gameConfig.pickType` renvoyé par `GET /lol-lobby/v2/lobby`, puis figés dans une table `MUTATOR_LABELS` de `src/lib/customs.ts`. La liste des ids disponibles reste lue à chaud depuis `GET /lol-game-queues/v1/custom` : un id inconnu s'affiche sous son numéro plutôt que de disparaître. Défaut : le mode draft avec bans, standard des customs organisées.
+La liste vient de `GET /lol-game-queues/v1/queues`, filtrée sur `isCustom && mapId === 11 && gameMode === "CLASSIC" && queueAvailability === "Available"`. Les libellés sont ceux du client, **déjà traduits** dans la langue du joueur ; `QUEUE_LABELS` de `electron/lcu/lobby.cjs` ne sert que de repli pour une queue laissée sans nom, et une queue inconnue s'affiche sous son numéro plutôt que de disparaître. Le filtre sur `queueAvailability` évite de proposer un mode que Riot a désactivé. Défaut : `3130`, le tournoi draft avec bans, standard des customs organisées.
 
 ## 10. Erreurs et garde-fous
 
