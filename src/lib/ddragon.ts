@@ -26,6 +26,34 @@ const state: DDragonState = {
   initialized: false,
 };
 
+/**
+ * Lookup indexes over `state.champions`, rebuilt whenever the list is replaced.
+ * Champion select and the pick/ban editors resolve champions by id on every render, and a
+ * linear scan of ~170 entries per lookup adds up quickly.
+ */
+let byId: Map<number, Champion> | null = null;
+let byLowerName: Map<string, Champion> | null = null;
+
+function indexes(): { byId: Map<number, Champion>; byLowerName: Map<string, Champion> } {
+  if (!byId || !byLowerName) {
+    byId = new Map();
+    byLowerName = new Map();
+    for (const champion of state.champions) {
+      byId.set(champion.id, champion);
+      // First writer wins, matching the `find` the indexes replace.
+      const key = champion.name.toLowerCase();
+      if (!byLowerName.has(key)) byLowerName.set(key, champion);
+    }
+  }
+  return { byId, byLowerName };
+}
+
+function setChampions(champions: Champion[]): void {
+  state.champions = champions;
+  byId = null;
+  byLowerName = null;
+}
+
 // Cache keys pour localStorage
 const CACHE_KEYS = {
   VERSION: "ddragon_version",
@@ -160,7 +188,7 @@ export async function initDDragon(): Promise<void> {
     state.version = version;
 
     const { champions, championMap } = await fetchChampions(version);
-    state.champions = champions;
+    setChampions(champions);
     state.championMap = championMap;
 
     state.initialized = true;
@@ -189,13 +217,11 @@ export function getChampions(): Champion[] {
 }
 
 export function getChampionById(id: number): Champion | undefined {
-  return state.champions.find((c) => c.id === id);
+  return indexes().byId.get(id);
 }
 
 export function getChampionByName(name: string): Champion | undefined {
-  return state.champions.find(
-    (c) => c.name.toLowerCase() === name.toLowerCase()
-  );
+  return indexes().byLowerName.get(name.toLowerCase());
 }
 
 export function getChampionMap(): Record<number, { name: string; id: string }> {

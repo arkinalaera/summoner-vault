@@ -37,37 +37,54 @@ function byNullableDesc(a: number | null, b: number | null): number {
   return b - a;
 }
 
+/**
+ * Sorts on a key computed once per account rather than inside the comparator.
+ * The keys here are not cheap — a 7-day LP delta walks a rank history of up to 500
+ * snapshots — and a comparator would recompute them O(n log n) times.
+ */
+function sortByKey(accounts: Account[], keyOf: (account: Account) => number | null, compare: (a: number | null, b: number | null) => number): Account[] {
+  return accounts
+    .map((account) => ({ account, key: keyOf(account) }))
+    .sort((a, b) => compare(a.key, b.key))
+    .map((entry) => entry.account);
+}
+
+function byNullableAsc(a: number | null, b: number | null): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return a - b;
+}
+
+// A shared collator: `localeCompare` with options builds a new one on every call.
+const nameCollator = new Intl.Collator(undefined, { sensitivity: "base" });
+
 export function sortAccounts(accounts: Account[], key: SortKey, now = Date.now()): Account[] {
-  const list = [...accounts];
   switch (key) {
-    case "rank":
-      return list.sort(
-        (a, b) =>
-          ladderScore(b.rankTier, b.rankDivision, b.leaguePoints) - ladderScore(a.rankTier, a.rankDivision, a.leaguePoints) ||
-          ladderScore(b.flexRankTier, b.flexRankDivision, b.flexLeaguePoints) - ladderScore(a.flexRankTier, a.flexRankDivision, a.flexLeaguePoints),
-      );
+    case "rank": {
+      // Two scores per account, so the flex tie-break stays available without recomputing.
+      return accounts
+        .map((account) => ({
+          account,
+          solo: ladderScore(account.rankTier, account.rankDivision, account.leaguePoints),
+          flex: ladderScore(account.flexRankTier, account.flexRankDivision, account.flexLeaguePoints),
+        }))
+        .sort((a, b) => b.solo - a.solo || b.flex - a.flex)
+        .map((entry) => entry.account);
+    }
     case "lp7d":
-      return list.sort((a, b) => byNullableDesc(weeklyLp(a, now), weeklyLp(b, now)));
+      return sortByKey(accounts, (a) => weeklyLp(a, now), byNullableDesc);
     case "winrate":
-      return list.sort((a, b) => byNullableDesc(soloWinrate(a), soloWinrate(b)));
+      return sortByKey(accounts, soloWinrate, byNullableDesc);
     case "decay":
-      return list.sort((a, b) => {
-        const da = worstDecay(a);
-        const db = worstDecay(b);
-        if (da === null && db === null) return 0;
-        if (da === null) return 1;
-        if (db === null) return -1;
-        return da - db;
-      });
+      return sortByKey(accounts, (a) => worstDecay(a, now), byNullableAsc);
     case "lastPlayed":
-      return list.sort((a, b) =>
-        byNullableDesc(a.lastPlayedAt ? new Date(a.lastPlayedAt).getTime() : null, b.lastPlayedAt ? new Date(b.lastPlayedAt).getTime() : null),
-      );
+      return sortByKey(accounts, (a) => (a.lastPlayedAt ? new Date(a.lastPlayedAt).getTime() : null), byNullableDesc);
     case "name":
-      return list.sort((a, b) => a.summonerName.localeCompare(b.summonerName, undefined, { sensitivity: "base" }));
+      return [...accounts].sort((a, b) => nameCollator.compare(a.summonerName, b.summonerName));
     case "custom":
     default:
-      return list;
+      return [...accounts];
   }
 }
 

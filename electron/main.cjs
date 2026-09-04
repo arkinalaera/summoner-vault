@@ -139,6 +139,18 @@ function showMainWindow() {
   mainWindow.focus();
 }
 
+/** Coalesces the tray rebuilds a burst of account writes would otherwise trigger. */
+let trayRefreshTimer = null;
+
+function scheduleTrayRefresh() {
+  if (trayRefreshTimer) return;
+  trayRefreshTimer = setTimeout(() => {
+    trayRefreshTimer = null;
+    void refreshTray();
+  }, 300);
+  trayRefreshTimer.unref?.();
+}
+
 /**
  * Rebuilds the tray menu: Open, Connect ▸ one entry per vault account (names only — the
  * credentials stay encrypted on disk and the renderer runs the login), Quit.
@@ -208,18 +220,30 @@ async function saveSettings() {
   }
 }
 
-// Accounts file-based storage
+// Accounts file-based storage.
+//
+// This process is the only writer, so the parsed list is kept in memory. A "sync all" over
+// twenty accounts writes the file once per account, and each write used to be preceded by a
+// full read + JSON.parse — plus a second one for the tray menu. With rank histories of up to
+// 500 snapshots per account that is megabytes of parsing per sync, all of it avoidable.
+// Callers still get their own array so the existing mutate-then-save flows are unaffected.
+let accountsCache = null;
+
 async function loadAccounts() {
   if (!accountsFilePath) return [];
+  if (accountsCache) return accountsCache.slice();
   try {
     const raw = await fs.promises.readFile(accountsFilePath, "utf-8");
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    accountsCache = Array.isArray(parsed) ? parsed : [];
   } catch (error) {
     if (error && error.code !== "ENOENT") {
       console.error("Failed to read accounts:", error);
+      return [];
     }
-    return [];
+    accountsCache = [];
   }
+  return accountsCache.slice();
 }
 
 async function saveAccounts(accounts) {
@@ -231,8 +255,9 @@ async function saveAccounts(accounts) {
       JSON.stringify(accounts, null, 2),
       "utf-8"
     );
+    accountsCache = accounts.slice();
     // The tray's Connect submenu mirrors the vault
-    void refreshTray();
+    scheduleTrayRefresh();
   } catch (error) {
     console.error("Failed to persist accounts:", error);
   }
@@ -625,11 +650,8 @@ function registerIpcHandlers() {
   ipcMain.handle("accounts:get", async () => {
     try {
       const accounts = await loadAccounts();
-      // Decrypt accounts before returning
-      const decrypted = await Promise.all(
-        accounts.map((acc) => decryptAccount(acc))
-      );
-      return decrypted;
+      // Decrypt accounts before returning (encryption is synchronous: no promise per account)
+      return accounts.map((acc) => decryptAccount(acc));
     } catch (error) {
       console.error("Failed to get accounts:", error);
       return [];
@@ -639,9 +661,7 @@ function registerIpcHandlers() {
   ipcMain.handle("accounts:save", async (_event, accounts) => {
     try {
       // Encrypt accounts before saving
-      const encrypted = await Promise.all(
-        accounts.map((acc) => encryptAccount(acc))
-      );
+      const encrypted = accounts.map((acc) => encryptAccount(acc));
       await saveAccounts(encrypted);
       return { success: true };
     } catch (error) {

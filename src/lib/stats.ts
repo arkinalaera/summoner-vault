@@ -13,7 +13,8 @@ export const ROLE_LABEL: Record<Role, string> = {
 
 /** Newest first. Remakes are excluded from every statistic. */
 export function playable(matches: MatchSummary[]): MatchSummary[] {
-  return [...matches].filter((m) => !m.remake).sort((a, b) => b.createdAt - a.createdAt);
+  // `filter` already returns a fresh array, so copying first would only allocate twice.
+  return matches.filter((m) => !m.remake).sort((a, b) => b.createdAt - a.createdAt);
 }
 
 export interface StatsSummary {
@@ -32,34 +33,53 @@ export interface StatsSummary {
   avgDurationSec: number;
 }
 
-function avg(values: number[]): number {
-  if (values.length === 0) return 0;
-  return values.reduce((a, b) => a + b, 0) / values.length;
-}
-
-export function summarize(input: MatchSummary[]): StatsSummary {
-  const matches = playable(input);
+/**
+ * Totals over a list already filtered by `playable`. One pass instead of the nine the
+ * separate reduce/map/avg calls used to make, and no intermediate arrays.
+ * Sums are accumulated in list order, so the averages are bit-for-bit the same.
+ */
+function summarizePlayable(matches: MatchSummary[]): StatsSummary {
   const games = matches.length;
-  const wins = matches.filter((m) => m.win).length;
-  const losses = games - wins;
-  const kills = matches.reduce((s, m) => s + m.kills, 0);
-  const deaths = matches.reduce((s, m) => s + m.deaths, 0);
-  const assists = matches.reduce((s, m) => s + m.assists, 0);
+  let wins = 0;
+  let kills = 0;
+  let deaths = 0;
+  let assists = 0;
+  let csPerMin = 0;
+  let damage = 0;
+  let vision = 0;
+  let killParticipation = 0;
+  let duration = 0;
+  for (const m of matches) {
+    if (m.win) wins++;
+    kills += m.kills;
+    deaths += m.deaths;
+    assists += m.assists;
+    csPerMin += m.csPerMin;
+    damage += m.damage;
+    vision += m.visionScore;
+    killParticipation += m.killParticipation;
+    duration += m.duration;
+  }
+  const mean = (total: number) => (games === 0 ? 0 : total / games);
   return {
     games,
     wins,
-    losses,
+    losses: games - wins,
     winrate: games > 0 ? (wins / games) * 100 : null,
     avgKills: games ? kills / games : 0,
     avgDeaths: games ? deaths / games : 0,
     avgAssists: games ? assists / games : 0,
     kda: deaths === 0 ? kills + assists : (kills + assists) / deaths,
-    avgCsPerMin: avg(matches.map((m) => m.csPerMin)),
-    avgDamage: avg(matches.map((m) => m.damage)),
-    avgVision: avg(matches.map((m) => m.visionScore)),
-    avgKillParticipation: avg(matches.map((m) => m.killParticipation)),
-    avgDurationSec: avg(matches.map((m) => m.duration)),
+    avgCsPerMin: mean(csPerMin),
+    avgDamage: mean(damage),
+    avgVision: mean(vision),
+    avgKillParticipation: mean(killParticipation),
+    avgDurationSec: mean(duration),
   };
+}
+
+export function summarize(input: MatchSummary[]): StatsSummary {
+  return summarizePlayable(playable(input));
 }
 
 export interface Streak {
@@ -80,11 +100,12 @@ export function currentStreak(input: MatchSummary[]): Streak {
 }
 
 export function longestWinStreak(input: MatchSummary[]): number {
-  const matches = playable(input).reverse();
+  // Walked oldest-first without reversing the array.
+  const matches = playable(input);
   let best = 0;
   let run = 0;
-  for (const m of matches) {
-    run = m.win ? run + 1 : 0;
+  for (let i = matches.length - 1; i >= 0; i--) {
+    run = matches[i].win ? run + 1 : 0;
     if (run > best) best = run;
   }
   return best;
@@ -116,13 +137,15 @@ export interface ChampionStats {
 export function championBreakdown(input: MatchSummary[]): ChampionStats[] {
   const groups = new Map<number, MatchSummary[]>();
   for (const m of playable(input)) {
-    const list = groups.get(m.championId) ?? [];
-    list.push(m);
-    groups.set(m.championId, list);
+    const list = groups.get(m.championId);
+    if (list) list.push(m);
+    else groups.set(m.championId, [m]);
   }
   const result: ChampionStats[] = [];
   for (const [championId, list] of groups) {
-    const s = summarize(list);
+    // The groups come out of an already filtered and sorted list: re-running `playable`
+    // on each of them would only re-filter and re-sort what is already in order.
+    const s = summarizePlayable(list);
     result.push({
       championId,
       champion: list[0].champion,
@@ -151,15 +174,26 @@ export interface RoleStats {
 }
 
 export function roleBreakdown(input: MatchSummary[]): RoleStats[] {
-  const matches = playable(input).filter((m) => m.role !== "UNKNOWN");
-  const total = matches.length;
+  // Counted in one pass instead of one filter per role.
+  const tally = new Map<Role, { games: number; wins: number }>();
+  let total = 0;
+  for (const m of playable(input)) {
+    if (m.role === "UNKNOWN") continue;
+    total++;
+    const entry = tally.get(m.role);
+    if (entry) {
+      entry.games++;
+      if (m.win) entry.wins++;
+    } else {
+      tally.set(m.role, { games: 1, wins: m.win ? 1 : 0 });
+    }
+  }
   const result: RoleStats[] = [];
   for (const role of ROLE_ORDER) {
     if (role === "UNKNOWN") continue;
-    const list = matches.filter((m) => m.role === role);
-    if (list.length === 0) continue;
-    const wins = list.filter((m) => m.win).length;
-    result.push({ role, games: list.length, wins, winrate: (wins / list.length) * 100, share: total ? list.length / total : 0 });
+    const entry = tally.get(role);
+    if (!entry) continue;
+    result.push({ role, games: entry.games, wins: entry.wins, winrate: (entry.wins / entry.games) * 100, share: total ? entry.games / total : 0 });
   }
   return result.sort((a, b) => b.games - a.games);
 }
@@ -197,7 +231,19 @@ export interface RecordEntry {
 export function records(input: MatchSummary[]): RecordEntry[] {
   const matches = playable(input);
   if (matches.length === 0) return [];
-  const pick = (fn: (m: MatchSummary) => number) => matches.reduce((best, m) => (fn(m) > fn(best) ? m : best), matches[0]);
+  // The score of the current best is carried along, so each match is scored exactly once.
+  const pick = (fn: (m: MatchSummary) => number) => {
+    let best = matches[0];
+    let bestValue = fn(best);
+    for (let i = 1; i < matches.length; i++) {
+      const value = fn(matches[i]);
+      if (value > bestValue) {
+        best = matches[i];
+        bestValue = value;
+      }
+    }
+    return best;
+  };
 
   const bestKda = pick((m) => (m.kills + m.assists) / Math.max(1, m.deaths));
   const mostKills = pick((m) => m.kills);
@@ -239,10 +285,13 @@ export function frequentTeammates(input: MatchSummary[], minGames = 2): Teammate
   for (const m of playable(input)) {
     for (const t of m.teammates) {
       if (!t.name) continue;
-      const entry = map.get(t.name) ?? { games: 0, wins: 0 };
-      entry.games++;
-      if (m.win) entry.wins++;
-      map.set(t.name, entry);
+      const entry = map.get(t.name);
+      if (entry) {
+        entry.games++;
+        if (m.win) entry.wins++;
+      } else {
+        map.set(t.name, { games: 1, wins: m.win ? 1 : 0 });
+      }
     }
   }
   return [...map.entries()]
@@ -253,7 +302,14 @@ export function frequentTeammates(input: MatchSummary[], minGames = 2): Teammate
 
 export function lastPlayedAt(input: MatchSummary[]): number | null {
   if (input.length === 0) return null;
-  return Math.max(...input.map((m) => m.endedAt || m.createdAt));
+  // A loop rather than `Math.max(...array)`: no intermediate array, and no argument-count
+  // ceiling should the cache ever grow past a few hundred matches.
+  let latest = -Infinity;
+  for (const m of input) {
+    const at = m.endedAt || m.createdAt;
+    if (at > latest) latest = at;
+  }
+  return latest;
 }
 
 export type QueueScope = "all" | "ranked";

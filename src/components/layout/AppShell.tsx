@@ -1,11 +1,23 @@
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Outlet } from "react-router-dom";
 import { Sidebar } from "@/components/layout/Sidebar";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useAccounts } from "@/state/accounts-context";
 import { useLocalStorage } from "@/hooks/use-local-storage";
 import { cn } from "@/lib/utils";
 
 const COMPACT_QUERY = "(max-width: 1279px)";
+
+/** Shown while the chunk of a lazily loaded page arrives (a few ms from local disk). */
+function PageFallback() {
+  return (
+    <div className="space-y-4" aria-busy>
+      <Skeleton className="h-9 w-64 rounded-lg" />
+      <Skeleton className="h-24 rounded-xl" />
+      <Skeleton className="h-64 rounded-xl" />
+    </div>
+  );
+}
 
 export function AppShell() {
   const [collapsedPref, setCollapsedPref] = useLocalStorage<boolean | null>("sv_sidebar_collapsed", null);
@@ -39,7 +51,9 @@ export function AppShell() {
 
         <main className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[1480px] px-5 py-6 sm:px-8 lg:px-10">
-            <Outlet />
+            <Suspense fallback={<PageFallback />}>
+              <Outlet />
+            </Suspense>
           </div>
         </main>
       </div>

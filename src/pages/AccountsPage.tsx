@@ -213,6 +213,8 @@ export default function AccountsPage() {
 
   const handleSync = useCallback((id: string) => void syncAccount(id, { force: true }), [syncAccount]);
   const handleLogin = useCallback((account: Account) => void loginAccount(account), [loginAccount]);
+  // Stable, so the memoised rows are not all re-rendered whenever this page re-renders.
+  const handleRefreshDecay = useCallback(() => void refreshConnectedDecay(), [refreshConnectedDecay]);
   const handleDeleteRequest = useCallback((account: Account) => setToDelete(account), []);
   const handleDragStart = useCallback((account: Account) => setDraggingId(account.id), []);
   const handleDragEnter = useCallback(
@@ -521,7 +523,7 @@ export default function AccountsPage() {
                   onDelete={handleDeleteRequest}
                   onLogin={handleLogin}
                   onSync={handleSync}
-                  onRefreshDecay={() => void refreshConnectedDecay()}
+                  onRefreshDecay={handleRefreshDecay}
                   refreshingDecay={refreshingDecay}
                   draggable={canDrag}
                   onDragStart={handleDragStart}

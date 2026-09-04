@@ -40,15 +40,18 @@ const MILESTONE_LIMIT = 8;
 /** Promotions, demotions and decay of every account over the last `days`, newest first. */
 function vaultMilestones(accounts: Account[], days: number, now = Date.now()): VaultMilestone[] {
   const since = now - days * DAY_MS;
-  const out: VaultMilestone[] = [];
+  // Each milestone's instant is parsed once and carried into the sort rather than being
+  // re-parsed on both sides of every comparison.
+  const dated: { milestone: VaultMilestone; t: number }[] = [];
   for (const account of accounts) {
     for (const queue of ["solo", "flex"] as const) {
       for (const m of milestones(queue === "solo" ? account.rankHistory : account.flexRankHistory, queue)) {
-        if (Date.parse(m.t) >= since) out.push({ ...m, account });
+        const t = Date.parse(m.t);
+        if (t >= since) dated.push({ milestone: { ...m, account }, t });
       }
     }
   }
-  return out.sort((a, b) => Date.parse(b.t) - Date.parse(a.t));
+  return dated.sort((a, b) => b.t - a.t).map((entry) => entry.milestone);
 }
 
 function vaultRecords(accounts: Account[]): { records: VaultRecord[]; covered: number } {

@@ -11,7 +11,7 @@ import { ChampionSelect } from "@/components/common/ChampionSelect";
 import { ClientActivity } from "@/components/client/ClientActivity";
 import { AVAILABILITY_LABEL, useClient, type Availability } from "@/state/client-context";
 import { POSITION_LABEL, PRIMARY_POSITIONS, SECONDARY_POSITIONS } from "@/lib/automation";
-import { useLcu } from "@/state/lcu-context";
+import { useLcu, useLcuActivity } from "@/state/lcu-context";
 import { useAccounts } from "@/state/accounts-context";
 import { getProfileIconUrl } from "@/lib/ddragon";
 import { findVaultAccount, isActivePhase, phaseLabel } from "@/lib/lcu";
@@ -44,6 +44,7 @@ function SectionLabel({ children, collapsed }: { children: string; collapsed: bo
 export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const client = useClient();
   const lcu = useLcu();
+  const { activity } = useLcuActivity();
   const navigate = useNavigate();
   const { accounts, refreshConnectedDecay, refreshingDecay } = useAccounts();
   const { status } = lcu;
@@ -63,7 +64,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const detail = status.restricted
     ? "Riot does not allow client apps in this region"
     : summoner
-      ? [connectedAccount ? connectedAccount.accountName || "In your vault" : "Not in your vault", status.region ?? undefined, isActivePhase(lcu.activity.phase) ? phaseLabel(lcu.activity.phase) : undefined].filter(Boolean).join(" · ")
+      ? [connectedAccount ? connectedAccount.accountName || "In your vault" : "Not in your vault", status.region ?? undefined, isActivePhase(activity.phase) ? phaseLabel(activity.phase) : undefined].filter(Boolean).join(" · ")
       : status.patch && !status.patch.isUpToDate
         ? `Patching ${Math.round(status.patch.percentPatched)}%`
         : status.clientRunning

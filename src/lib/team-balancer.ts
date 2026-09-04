@@ -83,13 +83,25 @@ function suits(player: BalancerPlayer, role: Role): boolean {
  * All 120 orderings are tried, so the assignment is optimal rather than greedy.
  */
 function assignRoles<P extends BalancerPlayer>(members: P[], teamId: TeamId): BalancedTeam<P> {
+  // Which of the five players fits which of the five roles, resolved once (25 lookups)
+  // instead of once per role of each of the 120 orderings (600 lookups).
+  const fits: boolean[][] = [];
+  let total = 0;
+  for (let p = 0; p < TEAM_SIZE; p++) {
+    const player = members[p];
+    total += player.rating;
+    const row: boolean[] = [];
+    for (let r = 0; r < TEAM_SIZE; r++) row.push(suits(player, TEAM_ROLES[r]));
+    fits.push(row);
+  }
+
   let bestOrder = PERMUTATIONS[0];
   let bestCost = Infinity;
 
   for (const order of PERMUTATIONS) {
     let cost = 0;
     for (let r = 0; r < TEAM_SIZE; r++) {
-      if (!suits(members[order[r]], TEAM_ROLES[r])) cost++;
+      if (!fits[order[r]][r]) cost++;
     }
     // Strictly better only, so the first optimal ordering wins and ties stay deterministic.
     if (cost < bestCost) {
@@ -99,16 +111,16 @@ function assignRoles<P extends BalancerPlayer>(members: P[], teamId: TeamId): Ba
     }
   }
 
-  const slots = bestOrder.map((playerIndex, r) => {
-    const player = members[playerIndex];
-    const role = TEAM_ROLES[r];
-    return { player, role, autofilled: !suits(player, role) };
-  });
+  const slots = bestOrder.map((playerIndex, r) => ({
+    player: members[playerIndex],
+    role: TEAM_ROLES[r],
+    autofilled: !fits[playerIndex][r],
+  }));
 
   return {
     teamId,
     slots,
-    total: members.reduce((sum, p) => sum + p.rating, 0),
+    total,
     autofills: bestCost,
   };
 }
@@ -123,16 +135,30 @@ function tieBreak<P extends BalancerPlayer>(split: BalancedSplit<P>): string {
     .join(",");
 }
 
+// A shared collator: `localeCompare` builds a new one on every call, and the tie-break
+// runs on every comparison of the final sort.
+const tieBreakCollator = new Intl.Collator();
+
+/**
+ * A split with its tie-break key resolved once. Computing the key inside the comparator
+ * would rebuild, re-sort and re-join a five-element array on each of the ~2 000
+ * comparisons the final sort makes.
+ */
+interface KeyedSplit<P extends BalancerPlayer> {
+  split: BalancedSplit<P>;
+  key: string;
+}
+
 /**
  * Balance first, roles second — the order the user asked for.
  * Gap, then total autofills, then how evenly those autofills fall on the two teams.
  */
-function compareSplits<P extends BalancerPlayer>(a: BalancedSplit<P>, b: BalancedSplit<P>): number {
+function compareSplits<P extends BalancerPlayer>(a: KeyedSplit<P>, b: KeyedSplit<P>): number {
   return (
-    a.gap - b.gap ||
-    a.autofills - b.autofills ||
-    a.autofillSpread - b.autofillSpread ||
-    tieBreak(a).localeCompare(tieBreak(b))
+    a.split.gap - b.split.gap ||
+    a.split.autofills - b.split.autofills ||
+    a.split.autofillSpread - b.split.autofillSpread ||
+    tieBreakCollator.compare(a.key, b.key)
   );
 }
 
@@ -168,21 +194,25 @@ export function generateSplits<P extends BalancerPlayer>(players: P[]): Balanced
     }
   }
 
-  const splits: BalancedSplit<P>[] = [];
+  const keyed: KeyedSplit<P>[] = [];
   for (let mask = 0; mask < 1 << ROSTER_SIZE; mask++) {
+    // Reject the 772 masks that do not cut the roster in half before allocating any team.
+    let size = 0;
+    for (let bits = mask; bits; bits &= bits - 1) size++;
+    if (size !== TEAM_SIZE) continue;
+    // Without pins the two sides are interchangeable, so only keep one of each mirror pair.
+    if (locked.length === 0 && !(mask & 1)) continue;
     const blue: P[] = [];
     const red: P[] = [];
     for (let i = 0; i < ROSTER_SIZE; i++) {
       (mask & (1 << i) ? blue : red).push(players[i]);
     }
-    if (blue.length !== TEAM_SIZE) continue;
-    // Without pins the two sides are interchangeable, so only keep one of each mirror pair.
-    if (locked.length === 0 && !(mask & 1)) continue;
     if (locked.some((p) => (p.lockedTeam === 100 ? !blue.includes(p) : !red.includes(p)))) continue;
-    splits.push(buildSplit(blue, red));
+    const split = buildSplit(blue, red);
+    keyed.push({ split, key: tieBreak(split) });
   }
 
-  return splits.sort(compareSplits);
+  return keyed.sort(compareSplits).map((entry) => entry.split);
 }
 
 /**

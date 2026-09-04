@@ -27,10 +27,41 @@ function snapshotTime(s: RankSnapshot): number {
   return Date.parse(s.t);
 }
 
-/** Ranked snapshots only, in chronological order. */
-function rankedSnapshots(history: RankSnapshot[] | undefined): RankSnapshot[] {
+/** A snapshot with its instant and LP value computed once. */
+interface TimedSnapshot {
+  s: RankSnapshot;
+  t: number;
+  lp: number;
+}
+
+/**
+ * Derived from one history array and keyed by it. A rank history is replaced (new array)
+ * whenever a snapshot is recorded, so an entry is only ever reused for the exact list it
+ * was built from, and it disappears with that list. Callers must treat the result as
+ * read-only — it is shared.
+ */
+const timedCache = new WeakMap<RankSnapshot[], TimedSnapshot[]>();
+
+/**
+ * Ranked snapshots only, chronological, each carrying its parsed instant and LP value.
+ * Deriving both up front matters: a history holds up to MAX_HISTORY_ENTRIES snapshots and
+ * the comparator would otherwise `Date.parse` both sides of every comparison.
+ */
+function timedSnapshots(history: RankSnapshot[] | undefined): readonly TimedSnapshot[] {
   if (!history) return [];
-  return history.filter((s) => snapshotLp(s) >= 0 && !Number.isNaN(snapshotTime(s))).sort((a, b) => snapshotTime(a) - snapshotTime(b));
+  const cached = timedCache.get(history);
+  if (cached) return cached;
+  const out: TimedSnapshot[] = [];
+  for (const s of history) {
+    const t = snapshotTime(s);
+    if (Number.isNaN(t)) continue;
+    const lp = snapshotLp(s);
+    if (lp < 0) continue;
+    out.push({ s, t, lp });
+  }
+  out.sort((a, b) => a.t - b.t);
+  timedCache.set(history, out);
+  return out;
 }
 
 function sameRank(a: RankSnapshot, b: RankSnapshot): boolean {
@@ -99,7 +130,7 @@ function pickByComposition(candidates: Candidate[], wins: number, losses: number
  */
 export function attributeLp(history: RankSnapshot[] | undefined, matches: MatchSummary[], queue: RankedQueue): Map<string, LpAttribution> {
   const out = new Map<string, LpAttribution>();
-  const snaps = rankedSnapshots(history);
+  const snaps = timedSnapshots(history);
   if (snaps.length < 2) return out;
   const queueId = RANKED_QUEUE_IDS[queue];
   const games: Candidate[] = matches
@@ -109,22 +140,30 @@ export function attributeLp(history: RankSnapshot[] | undefined, matches: MatchS
   if (games.length === 0) return out;
 
   const assigned = new Set<string>();
+  // `from` and `to` grow with i, so the games a pair can claim form a sliding window over the
+  // sorted list: `low` only ever moves forward instead of rescanning every game per pair.
+  let low = 0;
+  const candidates: Candidate[] = [];
   for (let i = 1; i < snaps.length; i++) {
     const a = snaps[i - 1];
     const b = snaps[i];
-    const wins = b.wins - a.wins;
-    const losses = b.losses - a.losses;
+    const wins = b.s.wins - a.s.wins;
+    const losses = b.s.losses - a.s.losses;
     const n = wins + losses;
+    const from = a.t - API_LAG_MS;
+    const to = b.t + CLOCK_SLACK_MS;
+    while (low < games.length && games[low].ended <= from) low++;
     // Nothing played (decay, correction) or a season reset: no game to attribute.
     if (n <= 0 || wins < 0 || losses < 0) continue;
-    const from = snapshotTime(a) - API_LAG_MS;
-    const to = snapshotTime(b) + CLOCK_SLACK_MS;
-    const candidates = games.filter((g) => !assigned.has(g.match.matchId) && g.ended > from && g.ended <= to);
+    candidates.length = 0;
+    for (let g = low; g < games.length && games[g].ended <= to; g++) {
+      if (!assigned.has(games[g].match.matchId)) candidates.push(games[g]);
+    }
     if (candidates.length === 0) continue;
     const picked = pickByComposition(candidates, wins, losses);
     if (!picked) continue;
-    const total = snapshotLp(b) - snapshotLp(a);
-    const change = rankStep(a, b);
+    const total = b.lp - a.lp;
+    const change = rankStep(a.s, b.s);
     for (const g of picked) {
       assigned.add(g.match.matchId);
       out.set(g.match.matchId, {
@@ -132,8 +171,8 @@ export function attributeLp(history: RankSnapshot[] | undefined, matches: MatchS
         queue,
         lp: n === 1 ? total : null,
         group: n === 1 ? null : { total, games: n },
-        before: a,
-        after: b,
+        before: a.s,
+        after: b.s,
         change,
         win: g.match.win,
       });
@@ -161,21 +200,21 @@ export interface Milestone {
 
 /** Promotions, demotions and decay read from consecutive snapshots, chronological. */
 export function milestones(history: RankSnapshot[] | undefined, queue: RankedQueue): Milestone[] {
-  const snaps = rankedSnapshots(history);
+  const snaps = timedSnapshots(history);
   const out: Milestone[] = [];
   for (let i = 1; i < snaps.length; i++) {
     const a = snaps[i - 1];
     const b = snaps[i];
-    const games = b.wins + b.losses - (a.wins + a.losses);
-    const lp = snapshotLp(b) - snapshotLp(a);
+    const games = b.s.wins + b.s.losses - (a.s.wins + a.s.losses);
+    const lp = b.lp - a.lp;
     if (games < 0) continue; // season reset
     if (games === 0) {
       // LP lost without playing: decay (a decay that drops a division is still decay)
-      if (lp < 0) out.push({ kind: "decay", queue, t: b.t, from: a, to: b, lp, games: 0 });
+      if (lp < 0) out.push({ kind: "decay", queue, t: b.s.t, from: a.s, to: b.s, lp, games: 0 });
       continue;
     }
-    const step = rankStep(a, b);
-    if (step) out.push({ kind: step, queue, t: b.t, from: a, to: b, lp, games });
+    const step = rankStep(a.s, b.s);
+    if (step) out.push({ kind: step, queue, t: b.s.t, from: a.s, to: b.s, lp, games });
   }
   return out;
 }

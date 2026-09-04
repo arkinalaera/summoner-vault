@@ -68,7 +68,10 @@ export function lpDelta(
 
   let baseline: RankSnapshot | undefined;
   for (let i = history.length - 1; i >= 0; i--) {
-    if (new Date(history[i].t).getTime() <= windowStart) {
+    // Date.parse rather than `new Date(...).getTime()`: same result for these ISO stamps,
+    // without allocating a Date for every snapshot walked. Histories run to 500 entries and
+    // this scan happens per account, per row and inside the "LP this week" sort.
+    if (Date.parse(history[i].t) <= windowStart) {
       baseline = history[i];
       break;
     }
@@ -97,5 +100,15 @@ export function lpDelta(
 /** Best rank ever observed in a history (by LP value). */
 export function peakSnapshot(history: RankSnapshot[] | undefined): RankSnapshot | null {
   if (!history || history.length === 0) return null;
-  return history.reduce((best, s) => (snapshotLp(s) > snapshotLp(best) ? s : best), history[0]);
+  // The leader's LP is carried along, so each snapshot is valued once instead of twice.
+  let best = history[0];
+  let bestLp = snapshotLp(best);
+  for (let i = 1; i < history.length; i++) {
+    const lp = snapshotLp(history[i]);
+    if (lp > bestLp) {
+      best = history[i];
+      bestLp = lp;
+    }
+  }
+  return best;
 }

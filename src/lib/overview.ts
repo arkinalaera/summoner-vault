@@ -25,9 +25,14 @@ export function vaultOverview(accounts: Account[], now = Date.now()): VaultOverv
   const decayAlerts: { account: Account; days: number }[] = [];
   let syncErrors = 0;
 
+  let topScore = -Infinity;
+
   for (const account of accounts) {
-    if (!topAccount || ladderScore(account.rankTier, account.rankDivision, account.leaguePoints) > ladderScore(topAccount.rankTier, topAccount.rankDivision, topAccount.leaguePoints)) {
+    // The leader's score is carried along instead of being recomputed for every candidate.
+    const score = ladderScore(account.rankTier, account.rankDivision, account.leaguePoints);
+    if (!topAccount || score > topScore) {
       topAccount = account;
+      topScore = score;
     }
     rankedGames += (account.gamesCount ?? 0) + (account.flexGamesCount ?? 0);
     const soloGames = (account.wins ?? 0) + (account.losses ?? 0);

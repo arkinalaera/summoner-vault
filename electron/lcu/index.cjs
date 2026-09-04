@@ -20,6 +20,9 @@ const DEFAULT_LCU_SETTINGS = {
 
 const MAX_HISTORY_COUNT = 40;
 
+/** How many match-detail lookups run at once when reading a history from the client. */
+const MATCH_DETAIL_CONCURRENCY = 4;
+
 /** The ranked plugin loads a moment after the summoner does; keep asking before giving up. */
 const RANKED_RETRY_ATTEMPTS = 5;
 const RANKED_RETRY_DELAY_MS = 2000;
@@ -86,7 +89,19 @@ function createLcu({ ipcMain, getLeaguePath, getSettings, saveSettings, send, lo
   const endOfGame = new EndOfGameWatcher(connection, activity, session, { isEnabled: () => settings().captureGames, log });
   const liveGame = new LiveGameWatcher(connection, activity, { isEnabled: () => settings().liveGame, log });
 
+  /**
+   * The session republishes its status on every reconciliation poll — every 20 s while the
+   * client sits on its login screen, every minute once signed in — even when the answer is
+   * identical. Forwarding those would hand the renderer a new status object each time and
+   * re-render everything that watches the client for nothing, so only real changes go out.
+   * `updatedAt` is excluded from the comparison: it moves on its own and no consumer reads it.
+   */
+  let lastStatusFingerprint = "";
   session.on("status", (status) => {
+    const { updatedAt, ...rest } = status;
+    const fingerprint = JSON.stringify(rest);
+    if (fingerprint === lastStatusFingerprint) return;
+    lastStatusFingerprint = fingerprint;
     send("lcu:status", status);
     send("lol:client-status", legacyClientStatus(status));
   });
@@ -170,18 +185,30 @@ function createLcu({ ipcMain, getLeaguePath, getSettings, saveSettings, send, lo
       : `/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=${limit - 1}`;
     const list = await connection.request({ path: listPath, timeout: 20000 });
     const games = Array.isArray(list?.games?.games) ? list.games.games : Array.isArray(list?.games) ? list.games : [];
-    const out = [];
-    for (const game of games.slice(0, limit)) {
-      const gameId = game && typeof game === "object" ? game.gameId : null;
-      if (!gameId) continue;
-      // The list only carries the requested player's line; full details give every participant.
-      let detail = null;
-      try {
-        detail = await connection.request({ path: `/lol-match-history/v1/games/${gameId}`, timeout: 15000 });
-      } catch (error) {
-        log(`match ${gameId} details unavailable`, error?.message || error);
+    const wanted = games.slice(0, limit).filter((game) => game && typeof game === "object" && game.gameId);
+
+    // The list only carries the requested player's line; full details give every participant.
+    // Those lookups are independent of each other, so a few run at a time instead of twenty
+    // strictly sequential round trips — the cap keeps the burst polite to the client.
+    const details = new Array(wanted.length).fill(null);
+    let next = 0;
+    const fetchDetails = async () => {
+      for (;;) {
+        const index = next++;
+        if (index >= wanted.length) return;
+        const gameId = wanted[index].gameId;
+        try {
+          details[index] = await connection.request({ path: `/lol-match-history/v1/games/${gameId}`, timeout: 15000 });
+        } catch (error) {
+          log(`match ${gameId} details unavailable`, error?.message || error);
+        }
       }
-      const summary = matchHistoryGameSummary(detail || game);
+    };
+    await Promise.all(Array.from({ length: Math.min(MATCH_DETAIL_CONCURRENCY, wanted.length) }, fetchDetails));
+
+    const out = [];
+    for (let i = 0; i < wanted.length; i++) {
+      const summary = matchHistoryGameSummary(details[i] || wanted[i]);
       if (summary) out.push(summary);
     }
     const status = session.getStatus();

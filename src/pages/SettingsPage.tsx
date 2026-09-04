@@ -10,7 +10,7 @@ import { ChampionListEditor } from "@/components/common/ChampionListEditor";
 import { useToast } from "@/hooks/use-toast";
 import { useClient } from "@/state/client-context";
 import { PICK_KEY_LABEL, PICK_KEYS } from "@/lib/automation";
-import { useLcu } from "@/state/lcu-context";
+import { useLcu, useLcuActivity } from "@/state/lcu-context";
 import { useAccounts } from "@/state/accounts-context";
 import { phaseLabel } from "@/lib/lcu";
 import { describeRiotError, reloadApiKey, RiotApiError, validateApiKey } from "@/lib/riot-api";
@@ -65,6 +65,7 @@ function DiagnosticRow({ label, value, tone }: { label: string; value: React.Rea
 export default function SettingsPage() {
   const client = useClient();
   const lcu = useLcu();
+  const { activity } = useLcuActivity();
   const { accounts, importAccounts } = useAccounts();
   const { toast } = useToast();
   const location = useLocation();
@@ -356,7 +357,7 @@ export default function SettingsPage() {
                 />
                 <DiagnosticRow label="Signed in as" value={lcu.status.summoner ? lcu.status.summoner.riotId : "—"} />
                 <DiagnosticRow label="Region" value={lcu.status.rawRegion ? `${lcu.status.rawRegion}${lcu.status.platformId ? ` · ${lcu.status.platformId}` : ""}` : "—"} />
-                <DiagnosticRow label="Activity" value={lcu.status.loggedIn ? phaseLabel(lcu.activity.phase) : "—"} />
+                <DiagnosticRow label="Activity" value={lcu.status.loggedIn ? phaseLabel(activity.phase) : "—"} />
                 <DiagnosticRow label="Credentials" value={lcu.status.source ? `${lcu.status.source}${lcu.status.port ? ` · port ${lcu.status.port}` : ""}` : "—"} />
                 <DiagnosticRow label="Events" value={lcu.status.wsConnected ? "WebSocket live" : "—"} tone={lcu.status.wsConnected ? "win" : undefined} />
                 <DiagnosticRow label="TLS" value={lcu.status.tlsMode === "verified" ? "Riot root certificate" : "Unverified (fallback)"} tone={lcu.status.tlsMode === "verified" ? undefined : "warning"} />

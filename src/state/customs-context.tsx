@@ -17,7 +17,7 @@ import {
 import { ROSTER_SIZE } from "@/lib/team-balancer";
 import { describeRiotError, fetchSummonerData, normalizeDivision, normalizeTier } from "@/lib/riot-api";
 import { getProfileIconUrl } from "@/lib/ddragon";
-import { useLcu } from "@/state/lcu-context";
+import { useLcu, useLcuActivity } from "@/state/lcu-context";
 import { useToast } from "@/hooks/use-toast";
 
 /**
@@ -87,6 +87,7 @@ const CustomsContext = createContext<CustomsContextValue | null>(null);
 export function CustomsProvider({ children }: { children: ReactNode }) {
   const { toast } = useToast();
   const lcu = useLcu();
+  const { activity } = useLcuActivity();
   const api = typeof window !== "undefined" ? window.api : undefined;
 
   const [players, setPlayers] = useState<CustomPlayer[]>([]);
@@ -286,14 +287,14 @@ export function CustomsProvider({ children }: { children: ReactNode }) {
   }, [lookUpPlayer, players, toast]);
 
   // ---- import from the League lobby ---------------------------------------
-  const lobbyImport = useMemo(() => importablePlayers(lcu.activity.lobby, players), [lcu.activity.lobby, players]);
+  const lobbyImport = useMemo(() => importablePlayers(activity.lobby, players), [activity.lobby, players]);
 
   /**
    * Adds everyone standing in the lobby who is not already in the roster, then resolves
    * their ranks. Nobody is ever removed: ratings tuned on earlier evenings stay put.
    */
   const importFromLobby = useCallback(async () => {
-    const { toAdd, alreadyPresent, noRoom } = importablePlayers(lcu.activity.lobby, players);
+    const { toAdd, alreadyPresent, noRoom } = importablePlayers(activity.lobby, players);
     if (toAdd.length === 0) {
       toast({
         title: "Nothing to import",
@@ -312,7 +313,7 @@ export function CustomsProvider({ children }: { children: ReactNode }) {
     for (const player of toAdd) {
       if (player.lcuPuuid || parseRiotId(player.riotId)) await runLookup(player);
     }
-  }, [lcu.activity.lobby, players, runLookup, toast]);
+  }, [activity.lobby, players, runLookup, toast]);
 
   // ---- announcement waiting for the lobby to fill ------------------------
   const armAnnouncement = useCallback((text: string) => {
@@ -334,7 +335,7 @@ export function CustomsProvider({ children }: { children: ReactNode }) {
       lobbyWasSeen.current = false;
       return;
     }
-    const openLobby = lcu.activity.lobby;
+    const openLobby = activity.lobby;
     if (openLobby) lobbyWasSeen.current = true;
 
     const decision = announceDecision(pendingAnnouncement, openLobby, { lobbyWasSeen: lobbyWasSeen.current });
@@ -361,7 +362,7 @@ export function CustomsProvider({ children }: { children: ReactNode }) {
       .finally(() => {
         posting.current = false;
       });
-  }, [api, lcu.activity.lobby, pendingAnnouncement, toast]);
+  }, [api, activity.lobby, pendingAnnouncement, toast]);
 
   // Nothing should fire an hour later: the wait gives up on its own.
   useEffect(() => {

@@ -158,6 +158,20 @@ describe("attributeLp", () => {
     expect(attributeLp(history, [game], "solo").size).toBe(0);
   });
 
+  // The interval is (earlier snapshot − 5 min API lag, later snapshot + 2 min clock slack];
+  // both ends are pinned so a game sitting exactly on one lands in a single interval.
+  it("excludes a game ending exactly at the start of the window and takes the next millisecond", () => {
+    const history = [snap(T0, "Gold", "II", 40, 10, 10), snap(T0 + 10 * MIN, "Gold", "II", 62, 11, 10)];
+    expect(attributeLp(history, [match({ endedAt: T0 - 5 * MIN, win: true })], "solo").size).toBe(0);
+    expect(attributeLp(history, [match({ endedAt: T0 - 5 * MIN + 1, win: true })], "solo").size).toBe(1);
+  });
+
+  it("includes a game ending exactly at the end of the window and drops the next millisecond", () => {
+    const history = [snap(T0, "Gold", "II", 40, 10, 10), snap(T0 + 10 * MIN, "Gold", "II", 62, 11, 10)];
+    expect(attributeLp(history, [match({ endedAt: T0 + 12 * MIN, win: true })], "solo").size).toBe(1);
+    expect(attributeLp(history, [match({ endedAt: T0 + 12 * MIN + 1, win: true })], "solo").size).toBe(0);
+  });
+
   it("prefers the game closest to the later snapshot", () => {
     const history = [snap(T0, "Gold", "II", 40, 10, 10), snap(T0 + 20 * MIN, "Gold", "II", 62, 11, 10)];
     const older = match({ endedAt: T0 - 4 * MIN, win: true });

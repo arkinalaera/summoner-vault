@@ -8,7 +8,7 @@ import { PlayerRow } from "@/components/customs/PlayerRow";
 import { TeamCard } from "@/components/customs/TeamCard";
 import { LobbyPanel } from "@/components/customs/LobbyPanel";
 import { useCustoms } from "@/state/customs-context";
-import { useLcu } from "@/state/lcu-context";
+import { useLcu, useLcuActivity } from "@/state/lcu-context";
 import { useToast } from "@/hooks/use-toast";
 import { ROSTER_SIZE, generateSplits, swapPlayers, type BalancedSplit } from "@/lib/team-balancer";
 
@@ -22,6 +22,7 @@ export default function CustomsPage() {
   const { toast } = useToast();
   const { players, loaded, isComplete, lookingUp, addPlayer, updatePlayer, removePlayer, lookUpPlayer, lookUpEveryone, lobbyImport, importFromLobby } = useCustoms();
   const lcu = useLcu();
+  const { activity } = useLcuActivity();
 
   const [splits, setSplits] = useState<BalancedSplit<CustomPlayer>[]>([]);
   const [index, setIndex] = useState(0);
@@ -35,7 +36,7 @@ export default function CustomsPage() {
   /** Why the lobby cannot be imported right now, or null when it can. */
   const importBlocked = !lcu.isConnected
     ? "Start the League client and sign in to import your lobby."
-    : !lcu.activity.lobby
+    : !activity.lobby
       ? "You are not in a lobby."
       : lobbyImport.toAdd.length === 0
         ? players.length >= ROSTER_SIZE

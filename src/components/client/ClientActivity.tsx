@@ -3,7 +3,7 @@ import type { Account } from "@/types/account";
 import type { LcuActivity, LcuChampSelectPlayer, LcuGameEnded, LcuLiveGame, LcuLobbyMember } from "@/types/lcu";
 import { Ban, Check, Hourglass, Rocket, Skull, Square, Swords, Timer, Trophy, Users } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useLcu } from "@/state/lcu-context";
+import { useLcu, useLcuActivity } from "@/state/lcu-context";
 import { useAccounts } from "@/state/accounts-context";
 import { useClient } from "@/state/client-context";
 import { describeAutopilot } from "@/lib/automation";
@@ -348,7 +348,8 @@ function AutopilotLine({ status, queueLabel: label, onStop }: { status: Autopilo
 // ---------------------------------------------------------------- card
 
 export function ClientActivity({ autoAccept }: { autoAccept: boolean }) {
-  const { activity, live, lastGame, isConnected, status } = useLcu();
+  const { isConnected, status } = useLcu();
+  const { activity, live, lastGame } = useLcuActivity();
   const { accounts } = useAccounts();
   const client = useClient();
   const autopilot = client.autopilot.status;

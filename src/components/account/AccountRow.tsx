@@ -28,7 +28,9 @@ import { RankChip } from "@/components/account/RankChip";
 import { TagBadge } from "@/components/account/TagBadge";
 import { LoginProgress } from "@/components/account/LoginProgress";
 import { Sparkline } from "@/components/stats/Sparkline";
-import { useToast } from "@/hooks/use-toast";
+// The bare `toast` function, not `useToast()`: subscribing to the toast store here would
+// re-render every row of the vault each time any toast appears or is dismissed.
+import { toast } from "@/hooks/use-toast";
 import { tierToken } from "@/lib/rank";
 import { lpDelta, snapshotLp } from "@/lib/rank-history";
 import { accountDecay } from "@/lib/decay";
@@ -85,8 +87,6 @@ export const AccountRow = memo(function AccountRow({
   index = 0,
   children,
 }: AccountRowProps) {
-  const { toast } = useToast();
-
   const trend = useMemo(() => {
     const history = account.rankHistory ?? [];
     const values = history.slice(-24).map(snapshotLp).filter((v) => v >= 0);

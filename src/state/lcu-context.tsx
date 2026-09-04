@@ -45,9 +45,6 @@ export interface LcuContextValue {
   /** true when the desktop bridge exposes the LCU layer */
   available: boolean;
   status: LcuStatus;
-  activity: LcuActivity;
-  live: LcuLiveGame | null;
-  lastGame: LcuGameEnded | null;
   settings: LcuSettings;
   settingsLoaded: boolean;
   isConnected: boolean;
@@ -57,7 +54,23 @@ export interface LcuContextValue {
   restartClientUx: () => Promise<void>;
 }
 
+/**
+ * What the player is doing right now, kept in its own context.
+ *
+ * The client pushes an activity snapshot several times a second while a queue or a champion
+ * select is running (the countdowns are part of the payload). Sharing one context with the
+ * connection status would re-render every consumer of `useLcu` — the whole account list
+ * included — at that rate, so the two are separated and only the cards that show the
+ * activity subscribe to it.
+ */
+export interface LcuActivityValue {
+  activity: LcuActivity;
+  live: LcuLiveGame | null;
+  lastGame: LcuGameEnded | null;
+}
+
 const LcuContext = createContext<LcuContextValue | null>(null);
+const LcuActivityContext = createContext<LcuActivityValue | null>(null);
 
 export function LcuProvider({ children }: { children: ReactNode }) {
   const { toast } = useToast();
@@ -146,9 +159,6 @@ export function LcuProvider({ children }: { children: ReactNode }) {
     () => ({
       available,
       status,
-      activity,
-      live,
-      lastGame,
       settings,
       settingsLoaded,
       isConnected: status.state === "connected" && !status.restricted,
@@ -157,14 +167,27 @@ export function LcuProvider({ children }: { children: ReactNode }) {
       showClient,
       restartClientUx,
     }),
-    [available, status, activity, live, lastGame, settings, settingsLoaded, updateSettings, showClient, restartClientUx],
+    [available, status, settings, settingsLoaded, updateSettings, showClient, restartClientUx],
   );
 
-  return <LcuContext.Provider value={value}>{children}</LcuContext.Provider>;
+  const activityValue = useMemo<LcuActivityValue>(() => ({ activity, live, lastGame }), [activity, live, lastGame]);
+
+  return (
+    <LcuContext.Provider value={value}>
+      <LcuActivityContext.Provider value={activityValue}>{children}</LcuActivityContext.Provider>
+    </LcuContext.Provider>
+  );
 }
 
 export function useLcu(): LcuContextValue {
   const ctx = useContext(LcuContext);
   if (!ctx) throw new Error("useLcu must be used inside <LcuProvider>");
+  return ctx;
+}
+
+/** Subscribes to the live activity only — see the note on {@link LcuActivityValue}. */
+export function useLcuActivity(): LcuActivityValue {
+  const ctx = useContext(LcuActivityContext);
+  if (!ctx) throw new Error("useLcuActivity must be used inside <LcuProvider>");
   return ctx;
 }

@@ -18,7 +18,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useCustoms } from "@/state/customs-context";
-import { useLcu } from "@/state/lcu-context";
+import { useLcu, useLcuActivity } from "@/state/lcu-context";
 import { useToast } from "@/hooks/use-toast";
 import { announcementText, invitePlan } from "@/lib/customs";
 
@@ -37,6 +37,7 @@ function blockedReason(available: boolean, connected: boolean, restricted: boole
 export function LobbyPanel({ split }: LobbyPanelProps) {
   const { toast } = useToast();
   const lcu = useLcu();
+  const { activity } = useLcuActivity();
   const { lobby, setLobby, gameModes, players, pendingAnnouncement, armAnnouncement, updateAnnouncementText, cancelAnnouncement } = useCustoms();
   const api = typeof window !== "undefined" ? window.api : undefined;
 
@@ -45,7 +46,7 @@ export function LobbyPanel({ split }: LobbyPanelProps) {
 
   const blocked = blockedReason(!!api?.lcuCreateCustomLobby, lcu.isConnected, lcu.isRestricted);
   const plan = invitePlan(players);
-  const openLobby = lcu.activity.lobby;
+  const openLobby = activity.lobby;
 
   const createAndInvite = async () => {
     if (!api?.lcuCreateCustomLobby) return;
