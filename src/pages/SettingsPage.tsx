@@ -1,25 +1,32 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Bell, BookOpen, Check, Database, Download, FlaskConical, FolderOpen, Info, KeyRound, Palette, Upload } from "lucide-react";
+import { Bell, BookOpen, Check, Database, Download, ExternalLink, FlaskConical, FolderOpen, Info, KeyRound, MonitorCog, Palette, RefreshCw, Rocket, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { PageHeader } from "@/components/common/PageHeader";
+import { ChampionListEditor } from "@/components/common/ChampionListEditor";
 import { useToast } from "@/hooks/use-toast";
 import { useClient } from "@/state/client-context";
+import { PICK_KEY_LABEL, PICK_KEYS } from "@/lib/automation";
+import { useLcu } from "@/state/lcu-context";
 import { useAccounts } from "@/state/accounts-context";
-import { reloadApiKey } from "@/lib/riot-api";
+import { phaseLabel } from "@/lib/lcu";
+import { describeRiotError, reloadApiKey, RiotApiError, validateApiKey } from "@/lib/riot-api";
 import { applyTheme, THEME_PRESETS } from "@/lib/theme";
 import { BackupError, createBackup, inspectBackup, readBackup } from "@/lib/backup";
 import { cacheFootprint, clearAllStatsCaches } from "@/lib/stats-cache";
 import { getDDragonVersion, refreshDDragon } from "@/lib/ddragon";
 import { canNotify, decayNotificationsEnabled, ensureNotificationPermission, notify, setDecayNotificationsEnabled } from "@/lib/notifications";
-import { formatCompact } from "@/lib/format";
+import { RELEASES_PAGE_URL } from "@/lib/updates";
+import { formatCompact, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const SECTIONS = [
   { id: "client", label: "Riot client", icon: FolderOpen },
+  { id: "lcu", label: "Client connection", icon: MonitorCog },
+  { id: "automation", label: "Automation", icon: Rocket },
   { id: "riot-api", label: "Riot API key", icon: KeyRound },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "notifications", label: "Notifications", icon: Bell },
@@ -46,8 +53,18 @@ function Section({ id, title, description, icon: Icon, children }: { id: string;
   );
 }
 
+function DiagnosticRow({ label, value, tone }: { label: string; value: React.ReactNode; tone?: "win" | "warning" | "loss" }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 text-xs">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className={cn("truncate text-right font-medium", tone === "win" && "text-win", tone === "warning" && "text-warning", tone === "loss" && "text-loss")}>{value}</dd>
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const client = useClient();
+  const lcu = useLcu();
   const { accounts, importAccounts } = useAccounts();
   const { toast } = useToast();
   const location = useLocation();
@@ -128,14 +145,26 @@ export default function SettingsPage() {
   const saveKey = async () => {
     const api = window.api;
     if (!api?.setRiotApiKey) return;
+    const next = apiKey.trim();
     setSavingKey(true);
     try {
-      await api.setRiotApiKey(apiKey.trim());
+      // Check it with Riot first: a mistyped or expired key is refused here rather than
+      // breaking every sync later on.
+      if (next) await validateApiKey(next);
+      await api.setRiotApiKey(next);
       await reloadApiKey();
       await client.refreshApiKeyPresence();
-      toast({ title: apiKey.trim() ? "API key saved" : "Using the default key", description: apiKey.trim() ? "Every Riot API request now uses your key." : "The shared key is rate limited and may expire." });
+      toast(
+        next
+          ? { title: "API key saved", description: "Riot accepted it — every request now uses your key." }
+          : { title: "API key removed", description: "Ranks and match history stay unavailable until you add one.", variant: "destructive" },
+      );
     } catch (error) {
-      toast({ title: "API key not saved", description: error instanceof Error ? error.message : "Unknown error.", variant: "destructive" });
+      const problem =
+        error instanceof RiotApiError
+          ? describeRiotError(error)
+          : { title: "API key not saved", description: error instanceof Error ? error.message : "Unknown error." };
+      toast({ title: problem.title, description: problem.description, variant: "destructive" });
     } finally {
       setSavingKey(false);
     }
@@ -312,7 +341,108 @@ export default function SettingsPage() {
             </p>
           </Section>
 
-          <Section id="riot-api" title="Riot API key" description="Your own key removes the shared rate limit and stops sync failures when the default key expires." icon={KeyRound}>
+          <Section
+            id="lcu"
+            title="Client connection"
+            description="Summoner Vault talks to the running League client on this computer (the League Client API). It is detected automatically; nothing is sent anywhere."
+            icon={MonitorCog}
+          >
+            <div className="grid gap-4 md:grid-cols-2">
+              <dl className="space-y-1.5 rounded-lg border border-border p-4">
+                <DiagnosticRow
+                  label="Connection"
+                  value={lcu.status.restricted ? "Disabled in this region" : lcu.status.state === "connected" ? "Connected" : lcu.status.state === "connecting" ? "Connecting…" : "Client not running"}
+                  tone={lcu.status.restricted ? "loss" : lcu.status.state === "connected" ? "win" : lcu.status.state === "connecting" ? "warning" : undefined}
+                />
+                <DiagnosticRow label="Signed in as" value={lcu.status.summoner ? lcu.status.summoner.riotId : "—"} />
+                <DiagnosticRow label="Region" value={lcu.status.rawRegion ? `${lcu.status.rawRegion}${lcu.status.platformId ? ` · ${lcu.status.platformId}` : ""}` : "—"} />
+                <DiagnosticRow label="Activity" value={lcu.status.loggedIn ? phaseLabel(lcu.activity.phase) : "—"} />
+                <DiagnosticRow label="Credentials" value={lcu.status.source ? `${lcu.status.source}${lcu.status.port ? ` · port ${lcu.status.port}` : ""}` : "—"} />
+                <DiagnosticRow label="Events" value={lcu.status.wsConnected ? "WebSocket live" : "—"} tone={lcu.status.wsConnected ? "win" : undefined} />
+                <DiagnosticRow label="TLS" value={lcu.status.tlsMode === "verified" ? "Riot root certificate" : "Unverified (fallback)"} tone={lcu.status.tlsMode === "verified" ? undefined : "warning"} />
+                {lcu.status.patch && !lcu.status.patch.isUpToDate && <DiagnosticRow label="Patch" value={`${lcu.status.patch.action} · ${Math.round(lcu.status.patch.percentPatched)}%`} tone="warning" />}
+                {lcu.status.lastError && <DiagnosticRow label="Last error" value={lcu.status.lastError} tone="warning" />}
+              </dl>
+              <div className="space-y-2">
+                <label className="flex items-center justify-between gap-4 rounded-lg border border-border px-4 py-3">
+                  <span>
+                    <span className="block text-sm font-medium">Capture games</span>
+                    <span className="block text-xs text-muted-foreground">Save every finished game of a vault account straight from the client — custom games included — and update its rank instantly.</span>
+                  </span>
+                  <Switch checked={lcu.settings.captureGames} onCheckedChange={(v) => lcu.updateSettings({ captureGames: v })} disabled={!lcu.available || !lcu.settingsLoaded} aria-label="Capture games" />
+                </label>
+                <label className="flex items-center justify-between gap-4 rounded-lg border border-border px-4 py-3">
+                  <span>
+                    <span className="block text-sm font-medium">Live scoreboard</span>
+                    <span className="block text-xs text-muted-foreground">Show the in-game score in the sidebar (official Live Client Data API).</span>
+                  </span>
+                  <Switch checked={lcu.settings.liveGame} onCheckedChange={(v) => lcu.updateSettings({ liveGame: v })} disabled={!lcu.available || !lcu.settingsLoaded} aria-label="Live scoreboard" />
+                </label>
+                <label className="flex items-center justify-between gap-4 rounded-lg border border-border px-4 py-3">
+                  <span>
+                    <span className="block text-sm font-medium">Game result notifications</span>
+                    <span className="block text-xs text-muted-foreground">System notification with the result, KDA and LP change after each captured game, and whenever an account is promoted or demoted.</span>
+                  </span>
+                  <Switch checked={lcu.settings.notifyGameEnd} onCheckedChange={(v) => lcu.updateSettings({ notifyGameEnd: v })} disabled={!lcu.available || !lcu.settingsLoaded} aria-label="Game result notifications" />
+                </label>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Button variant="outline" size="sm" onClick={lcu.showClient} disabled={!lcu.isConnected}>
+                    Show the client window
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={lcu.restartClientUx} disabled={!lcu.isConnected}>
+                    Restart the client interface
+                  </Button>
+                </div>
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              The League Client API is not officially supported by Riot Games and may change with any patch; Summoner Vault keeps working without it. Riot does not allow client apps for players in Korea, so these features switch off there.
+            </p>
+          </Section>
+
+          <Section id="automation" title="Automation" description="What the app does in the League client for you: the champion select lists and the queue autopilot." icon={Rocket}>
+            <div className="space-y-3 rounded-lg border border-border p-4">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="text-sm font-medium">Auto pick &amp; ban</p>
+                  <p className="text-xs text-muted-foreground">
+                    Ordered lists: the first champion is tried, the next ones are fallbacks when it is banned, taken or not owned. A role without a list uses Default, which also serves blind pick, ARAM and custom games. Bans skip whatever an ally declared.
+                  </p>
+                </div>
+                <Switch checked={client.autoPickBan.enabled} onCheckedChange={(v) => void client.setAutoPickBan({ enabled: v })} aria-label="Auto pick and ban" />
+              </div>
+              {PICK_KEYS.map((key) => (
+                <div key={key} className="grid gap-2 sm:grid-cols-[96px_1fr] sm:items-start">
+                  <span className="pt-1.5 text-xs font-medium">{PICK_KEY_LABEL[key]}</span>
+                  <ChampionListEditor value={client.autoPickBan.picks[key]} onChange={(ids) => void client.setAutoPickBan({ picks: { [key]: ids } as Partial<Record<ChampionPickKey, number[]>> })} aria-label={`${PICK_KEY_LABEL[key]} picks`} />
+                </div>
+              ))}
+              <div className="grid gap-2 border-t border-border pt-3 sm:grid-cols-[96px_1fr] sm:items-start">
+                <span className="pt-1.5 text-xs font-medium text-loss">Bans</span>
+                <ChampionListEditor value={client.autoPickBan.bans} onChange={(ids) => void client.setAutoPickBan({ bans: ids })} placeholder="Add a ban…" aria-label="Bans" />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border px-4 py-3 text-sm">
+              <span className="text-muted-foreground">Autopilot · time left on the post-game screen before playing again</span>
+              <div className="ml-auto flex items-center gap-2">
+                <Input
+                  type="number"
+                  min={3}
+                  max={120}
+                  value={Math.round(client.autopilot.settings.requeueDelayMs / 1000)}
+                  onChange={(e) => void client.setAutopilotSettings({ requeueDelayMs: Math.max(3, Math.min(120, Number(e.target.value) || 15)) * 1000 })}
+                  className="h-8 w-20 text-xs tnum"
+                  aria-label="Seconds before playing again"
+                />
+                <span className="text-xs text-muted-foreground">seconds</span>
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              The queue, roles and number of games live in the sidebar under Automation. Like auto accept, these features automate actions in the League client; Riot asks apps not to automate what it does not want automated — use them at your own risk.
+            </p>
+          </Section>
+
+          <Section id="riot-api" title="Riot API key" description="Required. Summoner Vault ships no key of its own, so ranks and match history need yours." icon={KeyRound}>
             <div className="flex flex-col gap-2 sm:flex-row">
               <Input
                 type="password"
@@ -324,7 +454,7 @@ export default function SettingsPage() {
                 autoComplete="off"
               />
               <Button type="button" onClick={saveKey} disabled={!apiKeyLoaded || savingKey}>
-                {savingKey ? "Saving…" : "Save key"}
+                {savingKey ? "Checking…" : "Save key"}
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">
@@ -332,9 +462,11 @@ export default function SettingsPage() {
               <a href="https://developer.riotgames.com/" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
                 developer.riotgames.com
               </a>
-              . Development keys expire every 24 hours; a registered personal product gives a permanent key.
+              . Development keys expire every 24 hours; a registered personal product gives a permanent key. The key is checked with Riot before it is saved, and never leaves your machine except in requests to Riot.
             </p>
-            <p className={cn("text-xs", client.hasApiKey ? "text-win" : "text-warning")}>{client.hasApiKey ? "Using your key." : "Using the shared default key."}</p>
+            <p className={cn("text-xs", client.hasApiKey ? "text-win" : "text-warning")}>
+              {client.hasApiKey ? "Using your key." : "No key set — ranks, match history and player search are unavailable. League client features still work."}
+            </p>
           </Section>
 
           <Section id="appearance" title="Appearance" description="Pick the ground colour of the vault." icon={Palette}>
@@ -462,8 +594,39 @@ export default function SettingsPage() {
 
           <Section id="about" title="About" icon={Info}>
             <p className="text-sm text-muted-foreground">
-              Summoner Vault {client.appVersion ? `v${client.appVersion}` : ""} · Data stays on this computer: accounts are encrypted with a key derived from this machine, nothing is sent anywhere except to the Riot Games API.
+              Summoner Vault {client.appVersion ? `v${client.appVersion}` : ""} · Data stays on this computer: accounts are encrypted with a key derived from this machine, nothing is sent anywhere except to the Riot Games API and, for the update check, GitHub.
             </p>
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border px-4 py-3 text-sm">
+              <span className={cn("text-muted-foreground", client.update.updateAvailable && "text-foreground")}>
+                {!client.isDesktop || !client.appVersion
+                  ? "Update checks need the desktop app."
+                  : client.update.error
+                    ? `Could not check for updates: ${client.update.error}`
+                    : client.update.updateAvailable && client.update.latest
+                      ? `Version ${client.update.latest.version} is available${client.update.latest.publishedAt ? ` · released ${formatRelative(client.update.latest.publishedAt)}` : ""}.`
+                      : client.update.checkedAt
+                        ? `Up to date · checked ${formatRelative(client.update.checkedAt)}`
+                        : client.update.checking
+                          ? "Checking…"
+                          : "Not checked yet."}
+              </span>
+              <div className="ml-auto flex flex-wrap gap-2">
+                {client.update.updateAvailable && client.update.latest && (
+                  <Button size="sm" onClick={() => client.openExternal(client.update.latest!.url)}>
+                    <Download className="h-4 w-4" />
+                    Download {client.update.latest.version}
+                  </Button>
+                )}
+                <Button variant="outline" size="sm" onClick={() => void client.checkForUpdates(true)} disabled={client.update.checking || !client.isDesktop || !client.appVersion}>
+                  <RefreshCw className={cn("h-4 w-4", client.update.checking && "animate-spin")} />
+                  {client.update.checking ? "Checking…" : "Check for updates"}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => client.openExternal(RELEASES_PAGE_URL)}>
+                  <ExternalLink className="h-4 w-4" />
+                  All releases
+                </Button>
+              </div>
+            </div>
             <p className="text-xs text-muted-foreground">
               Summoner Vault is not endorsed by Riot Games and does not reflect the views or opinions of Riot Games or anyone officially involved in producing or managing League of Legends. Automated login uses input simulation and may
               conflict with Riot's terms of service — use it at your own risk.

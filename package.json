@@ -1,7 +1,7 @@
 {
   "name": "lol-account-manager",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.3.1",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -18,7 +18,12 @@
     "build:desktop": "npm run build && electron-builder",
     "dev:renderer": "vite",
     "dev:electron": "electron .",
-    "local": "concurrently -k \"npm:dev:renderer\" \"npm:dev:electron\""
+    "local": "concurrently -k \"npm:dev:renderer\" \"npm:dev:electron\"",
+    "smoke": "electron scripts/screenshot.cjs",
+    "smoke:lcu": "electron scripts/screenshot-lcu.cjs",
+    "smoke:real": "electron scripts/lcu-real-check.cjs",
+    "lcu:mock": "node scripts/lcu-mock.cjs",
+    "lcu:probe": "node scripts/lcu-probe.cjs"
   },
   "build": {
     "appId": "lol.account.manager",
@@ -26,6 +31,7 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "!electron/**/*.test.ts",
       "package.json",
       "resources/**/*"
     ],
@@ -115,6 +121,7 @@
     "tailwind-merge": "^2.6.0",
     "tailwindcss-animate": "^1.0.7",
     "vaul": "^0.9.9",
+    "ws": "^8.21.3",
     "zod": "^3.25.76"
   },
   "devDependencies": {

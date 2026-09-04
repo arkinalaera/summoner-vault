@@ -96,3 +96,13 @@ describe("peakSnapshot", () => {
     expect(peakSnapshot([])).toBeNull();
   });
 });
+
+describe("lpDelta results", () => {
+  it("counts the wins and losses played in the window", () => {
+    const history = [snap(0, 10, 10, 10), snap(3, 40, 12, 11), snap(6, 60, 13, 11)];
+    const delta = lpDelta(history, 7 * day, base + 6 * day + 1000);
+    expect(delta!.wins).toBe(3);
+    expect(delta!.losses).toBe(1);
+    expect(delta!.games).toBe(4);
+  });
+});

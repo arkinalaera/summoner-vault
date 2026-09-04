@@ -34,9 +34,19 @@ if (fs.existsSync(DEFAULT_RESOURCES_DIR)) {
   console.warn("[LoginManager] No resources folder detected, visual validation disabled.");
 }
 
+const LEAGUE_UX_PROCESS = "LeagueClientUx.exe";
+// Short head start for the launcher to open League by itself before we press "Play". A launch
+// that is merely slower than this is still caught by the LeagueClient.exe check below, so the
+// wait can stay brief without risking a double launch.
+const LEAGUE_AUTO_LAUNCH_GRACE_MS = 8_000;
+const LEAGUE_START_TIMEOUT_MS = 45_000;
+const SIGN_IN_TIMEOUT_MS = 120_000;
+
 class LoginManager {
-  constructor(sendStatus) {
+  constructor(sendStatus, { riotClient = null } = {}) {
     this.sendStatus = sendStatus;
+    // Optional Riot Client API, used only to press "Play" after the login (see riot-client.cjs)
+    this.riotClient = riotClient;
     this.currentAccountId = null;
   }
 
@@ -94,10 +104,16 @@ class LoginManager {
       await this.launchLogin();
       console.log("[LoginManager]", "Login confirmed via Enter");
 
+      // The Riot Client often stops on its home page without starting League after a login;
+      // once signed in, press "Play" ourselves through the Riot Client API.
+      const outcome = await this.ensureLeagueLaunched(accountId);
+
       this.emit(
         accountId,
         "completed",
-        "Credentials sent. Check the client to confirm login.",
+        outcome === "launched"
+          ? "Signed in — League of Legends is starting."
+          : "Credentials sent. If the client asks for a code or a captcha, finish there and League will start.",
         "success"
       );
     } catch (error) {
@@ -109,6 +125,59 @@ class LoginManager {
       throw error;
     } finally {
       this.currentAccountId = null;
+    }
+  }
+
+  /**
+   * After the credentials are sent, waits for the Riot Client to sign in and makes sure League
+   * of Legends starts — pressing "Play" through the Riot Client API when the launcher does not
+   * start it on its own. Returns "launched" when League is running, "sent" otherwise.
+   */
+  async ensureLeagueLaunched(accountId) {
+    if (!this.riotClient) return "sent"; // no Riot Client API: keep the old "credentials sent" behaviour
+
+    this.emit(accountId, "wait-signin", "Waiting for the Riot Client to sign in...");
+    let puuid = null;
+    try {
+      puuid = await this.riotClient.waitForSignIn({ timeoutMs: SIGN_IN_TIMEOUT_MS });
+    } catch (error) {
+      console.warn("[LoginManager]", "Sign-in wait failed:", error?.message || error);
+    }
+    // Not signed in (wrong password, 2FA/captcha not finished): the player finishes in the client.
+    if (!puuid) return "sent";
+
+    this.emit(accountId, "launch-league", "Starting League of Legends...");
+    // Give the launcher a chance to start League by itself first, to avoid a double launch.
+    if (await this.waitForProcess(LEAGUE_UX_PROCESS, LEAGUE_AUTO_LAUNCH_GRACE_MS)) return "launched";
+
+    try {
+      // A launch may already be in flight (LeagueClient.exe shows up before its UX process).
+      if (!(await this.isProcessRunning("LeagueClient.exe"))) {
+        await this.riotClient.launchLeague();
+        console.log("[LoginManager]", "League launch requested through the Riot Client Play API");
+      }
+    } catch (error) {
+      console.warn("[LoginManager]", "Play API failed:", error?.message || error);
+    }
+    return (await this.waitForProcess(LEAGUE_UX_PROCESS, LEAGUE_START_TIMEOUT_MS)) ? "launched" : "sent";
+  }
+
+  /** True when a process with this image name is running (Windows `tasklist`). */
+  isProcessRunning(imageName) {
+    return new Promise((resolve) => {
+      if (process.platform !== "win32") return resolve(false);
+      execFile("tasklist", ["/FI", `IMAGENAME eq ${imageName}`, "/NH", "/FO", "CSV"], { windowsHide: true, timeout: 8000 }, (error, stdout = "") => {
+        resolve(!error && stdout.toLowerCase().includes(imageName.toLowerCase()));
+      });
+    });
+  }
+
+  async waitForProcess(imageName, timeoutMs) {
+    const start = Date.now();
+    for (;;) {
+      if (await this.isProcessRunning(imageName)) return true;
+      if (Date.now() - start > timeoutMs) return false;
+      await sleep(1000);
     }
   }
 

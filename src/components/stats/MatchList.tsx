@@ -1,6 +1,8 @@
 import type { MatchSummary } from "@/types/stats";
-import { Crown, Eye, Flame, Swords } from "lucide-react";
+import { Crown, Eye, Flame, MonitorCog, Swords } from "lucide-react";
 import { ChampionIcon } from "@/components/common/ChampionIcon";
+import { LpChip } from "@/components/stats/LpChip";
+import type { LpAttribution } from "@/lib/progress";
 import { ROLE_LABEL, isMvp, performanceScore } from "@/lib/stats";
 import { formatCompact, formatDuration, formatKdaRatio, formatPercent, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -8,6 +10,8 @@ import { cn } from "@/lib/utils";
 interface MatchListProps {
   matches: MatchSummary[];
   limit?: number;
+  /** LP moved by each ranked game, keyed by match id (see attributeLp) */
+  lp?: ReadonlyMap<string, LpAttribution>;
 }
 
 const MULTI: Record<number, string> = { 3: "Triple", 4: "Quadra", 5: "Penta" };
@@ -21,13 +25,14 @@ function Stat({ label, value, className }: { label: string; value: string; class
   );
 }
 
-export function MatchList({ matches, limit = 20 }: MatchListProps) {
+export function MatchList({ matches, limit = 20, lp }: MatchListProps) {
   const visible = matches.slice(0, limit);
   return (
     <ul className="space-y-1.5" aria-label="Recent matches">
       {visible.map((m) => {
         const mvp = isMvp(m);
         const score = performanceScore(m);
+        const attribution = lp?.get(m.matchId);
         return (
           <li
             key={m.matchId}
@@ -71,6 +76,7 @@ export function MatchList({ matches, limit = 20 }: MatchListProps) {
             </div>
 
             <div className="ml-auto flex shrink-0 items-center gap-1.5">
+              {attribution && <LpChip attribution={attribution} />}
               {m.largestMultiKill >= 3 && (
                 <span className="inline-flex items-center gap-1 rounded bg-loss/15 px-1.5 py-0.5 text-[10px] font-semibold text-loss" title="Biggest multi-kill">
                   <Swords className="h-3 w-3" />
@@ -93,6 +99,12 @@ export function MatchList({ matches, limit = 20 }: MatchListProps) {
                 <span className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tnum" title="Performance score (KDA, kill participation, damage share, farming, result)">
                   <Eye className="h-3 w-3" />
                   {score.toFixed(1)}
+                </span>
+              )}
+              {m.source === "lcu" && (
+                <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary" title="Captured from the League client (custom games included)">
+                  <MonitorCog className="h-3 w-3" />
+                  Client
                 </span>
               )}
               <span className="w-[64px] text-right text-[11px] text-muted-foreground">{formatRelative(m.endedAt || m.createdAt)}</span>

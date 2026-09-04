@@ -7,49 +7,46 @@ import { isStatsFresh, matchCache, statsCache } from "@/lib/stats-cache";
 // API key
 // ---------------------------------------------------------------------------
 
-// Fallback development key (rate limited, expires often). Users should set their own in Settings.
-const DEFAULT_RIOT_API_KEY = "RGAPI-62da639c-d4dc-447d-817c-538ffbbcc098";
+// Summoner Vault ships no key: every player brings their own from developer.riotgames.com.
+// A shared key would be rate limited across everyone and expire every 24 h, so without one
+// requests fail here instead of firing rejected calls at Riot.
+let RIOT_API_KEY = "";
 
-let RIOT_API_KEY = DEFAULT_RIOT_API_KEY;
-let usingCustomKey = false;
-
-async function getApiKey(): Promise<string> {
+/** The key stored by the desktop app, or "" when the player has not set one. */
+async function storedApiKey(): Promise<string> {
   try {
     const api = window.api;
     if (api?.getRiotApiKey) {
-      const customKey = await api.getRiotApiKey();
-      if (customKey && customKey.trim().length > 0) {
-        usingCustomKey = true;
-        return customKey.trim();
-      }
+      const key = await api.getRiotApiKey();
+      if (key && key.trim().length > 0) return key.trim();
     }
   } catch (error) {
-    console.warn("Failed to get custom API key, using default:", error);
+    console.warn("Failed to read the stored Riot API key:", error);
   }
-  usingCustomKey = false;
-  return DEFAULT_RIOT_API_KEY;
+  return "";
 }
 
 if (typeof window !== "undefined") {
-  getApiKey().then((key) => {
+  storedApiKey().then((key) => {
     RIOT_API_KEY = key;
   });
 }
 
 /** Reload the API key after the user changed it in Settings. */
 export async function reloadApiKey(): Promise<void> {
-  RIOT_API_KEY = await getApiKey();
+  RIOT_API_KEY = await storedApiKey();
 }
 
-export function hasCustomApiKey(): boolean {
-  return usingCustomKey;
+/** True once the player has configured a key; Riot API calls fail without one. */
+export function hasApiKey(): boolean {
+  return RIOT_API_KEY.length > 0;
 }
 
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
 
-export type RiotErrorKind = "invalid-key" | "not-found" | "rate-limited" | "network" | "unavailable" | "unknown";
+export type RiotErrorKind = "missing-key" | "invalid-key" | "not-found" | "rate-limited" | "network" | "unavailable" | "unknown";
 
 export class RiotApiError extends Error {
   kind: RiotErrorKind;
@@ -84,6 +81,11 @@ function errorFromStatus(status: number, retryAfterMs?: number): RiotApiError {
   }
 }
 
+/** Raised instead of calling Riot when the player has not configured a key. */
+export function missingApiKeyError(): RiotApiError {
+  return new RiotApiError("missing-key", "Add your own Riot API key in Settings — Summoner Vault does not ship one.");
+}
+
 export function toRiotError(error: unknown): RiotApiError {
   if (error instanceof RiotApiError) return error;
   if (error instanceof TypeError) {
@@ -103,6 +105,7 @@ export interface RiotErrorDescription {
 export function describeRiotError(error: unknown): RiotErrorDescription {
   const err = toRiotError(error);
   const titles: Record<RiotErrorKind, string> = {
+    "missing-key": "Riot API key needed",
     "invalid-key": "API key rejected",
     "not-found": "Riot ID not found",
     "rate-limited": "Rate limit reached",
@@ -114,7 +117,7 @@ export function describeRiotError(error: unknown): RiotErrorDescription {
     kind: err.kind,
     title: titles[err.kind],
     description: err.message,
-    actionable: err.kind === "invalid-key",
+    actionable: err.kind === "invalid-key" || err.kind === "missing-key",
   };
 }
 
@@ -172,6 +175,7 @@ function delay(ms: number): Promise<void> {
 }
 
 async function riotFetch(url: string, attempt = 0): Promise<Response> {
+  if (!RIOT_API_KEY) throw missingApiKeyError();
   await limiter.acquire();
   let response: Response;
   try {
@@ -200,6 +204,31 @@ async function riotFetch(url: string, attempt = 0): Promise<Response> {
 async function riotJson<T>(url: string): Promise<T> {
   const response = await riotFetch(url);
   return (await response.json()) as T;
+}
+
+// The cheapest endpoint that still needs a key: it takes no identifier and returns a small
+// payload, so it tells us whether Riot accepts the key without touching a player's data.
+const KEY_CHECK_URL = "https://euw1.api.riotgames.com/lol/status/v4/platform-data";
+
+/**
+ * Checks a key with Riot before it is stored, so a mistyped or expired one is refused there
+ * and then instead of silently breaking every later sync.
+ *
+ * Deliberately skips the rate limiter: this is a single user-initiated probe with a key that
+ * is not the stored one, and it must not queue behind a sync in progress.
+ *
+ * @throws RiotApiError when the key is blank, rejected, or Riot cannot be reached
+ */
+export async function validateApiKey(key: string): Promise<void> {
+  const candidate = key.trim();
+  if (!candidate) throw missingApiKeyError();
+  let response: Response;
+  try {
+    response = await fetch(KEY_CHECK_URL, { headers: { "X-Riot-Token": candidate } });
+  } catch (error) {
+    throw toRiotError(error);
+  }
+  if (!response.ok) throw errorFromStatus(response.status);
 }
 
 // ---------------------------------------------------------------------------
@@ -571,7 +600,7 @@ export async function fetchAccountStats(puuid: string, region: Region, options: 
     `https://${routing}.api.riotgames.com/lol/match/v5/matches/by-puuid/${puuid}/ids?start=0&count=${count}`,
   );
 
-  const missing = matchIds.filter((id) => !matchCache.has(id));
+  const missing = matchIds.filter((id) => !matchCache.has(id, puuid));
   let partial = false;
   let done = matchIds.length - missing.length;
   options.onProgress?.(done, matchIds.length);
@@ -600,7 +629,7 @@ export async function fetchAccountStats(puuid: string, region: Region, options: 
     options.onProgress?.(Math.min(done, matchIds.length), matchIds.length);
   }
 
-  const matches = matchIds.map((id) => matchCache.get(id)).filter((m): m is MatchSummary => !!m);
+  const matches = matchIds.map((id) => matchCache.get(id, puuid)).filter((m): m is MatchSummary => !!m);
   return statsCache.set({ puuid, fetchedAt: Date.now(), matches, mastery, partial });
 }
 

@@ -1,7 +1,7 @@
 import type { Account } from "@/types/account";
 import { ladderScore } from "@/lib/rank";
 import { lpDelta } from "@/lib/rank-history";
-import { getDecayInfo } from "@/lib/decay";
+import { worstAccountDecay } from "@/lib/decay";
 
 export type SortKey = "custom" | "rank" | "lp7d" | "winrate" | "name" | "decay" | "lastPlayed";
 
@@ -21,11 +21,8 @@ export function weeklyLp(account: Account, now = Date.now()): number | null {
   return lpDelta(account.rankHistory, WEEK_MS, now)?.delta ?? null;
 }
 
-export function worstDecay(account: Account): number | null {
-  const solo = getDecayInfo(account.soloDecayDays, account.decayLastUpdated).days;
-  const flex = getDecayInfo(account.flexDecayDays, account.decayLastUpdated).days;
-  const values = [solo, flex].filter((d): d is number => d !== undefined && d >= 0);
-  return values.length ? Math.min(...values) : null;
+export function worstDecay(account: Account, now = Date.now()): number | null {
+  return worstAccountDecay(account, now);
 }
 
 function soloWinrate(account: Account): number | null {

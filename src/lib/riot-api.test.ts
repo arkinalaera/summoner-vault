@@ -1,10 +1,17 @@
-import { describe, expect, it } from "vitest";
-import { describeRiotError, normalizeDivision, normalizeTier, queueLabel, RiotApiError, summarizeMatch, toRiotError } from "./riot-api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { describeRiotError, missingApiKeyError, normalizeDivision, normalizeTier, queueLabel, RiotApiError, summarizeMatch, toRiotError, validateApiKey } from "./riot-api";
 
 describe("error mapping", () => {
   it("explains an expired key and points to Settings", () => {
     const desc = describeRiotError(new RiotApiError("invalid-key", "Riot API key expired or invalid. Update it in Settings.", 403));
     expect(desc.title).toBe("API key rejected");
+    expect(desc.actionable).toBe(true);
+  });
+
+  it("asks for a key when the app has none, and sends the player to Settings", () => {
+    const desc = describeRiotError(missingApiKeyError());
+    expect(desc.kind).toBe("missing-key");
+    expect(desc.title).toBe("Riot API key needed");
     expect(desc.actionable).toBe(true);
   });
 
@@ -132,5 +139,36 @@ describe("summarizeMatch", () => {
 
   it("returns null when the player is not in the match", () => {
     expect(summarizeMatch(match, "ghost", championMap)).toBeNull();
+  });
+});
+
+describe("validateApiKey", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("refuses a blank key without asking Riot", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(validateApiKey("   ")).rejects.toMatchObject({ kind: "missing-key" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts a key Riot answers to, sending it as X-Riot-Token", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(validateApiKey("  RGAPI-good  ")).resolves.toBeUndefined();
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers["X-Riot-Token"]).toBe("RGAPI-good");
+  });
+
+  it("rejects a key Riot refuses", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 403 }));
+    await expect(validateApiKey("RGAPI-expired")).rejects.toMatchObject({ kind: "invalid-key" });
+  });
+
+  it("reports an unreachable Riot API as a network error", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    await expect(validateApiKey("RGAPI-whatever")).rejects.toMatchObject({ kind: "network" });
   });
 });

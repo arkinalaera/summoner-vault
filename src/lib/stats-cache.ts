@@ -2,7 +2,10 @@ import type { AccountStats, ChampionMastery, MatchSummary } from "@/types/stats"
 
 /**
  * Two-level cache for detailed statistics.
- *  - Match summaries are immutable, so they are cached by matchId and survive across syncs.
+ *  - Match summaries are immutable, so they are cached by (matchId, puuid) and survive across
+ *    syncs. The PUUID is part of the key because a summary is written from one player's point
+ *    of view: two vault accounts in the same game (a custom game, a flex premade) each get
+ *    their own entry instead of overwriting each other.
  *  - Per-account stats only store the list of matchIds + mastery, rebuilt from the match cache.
  * Both are persisted to localStorage (debounced) and degrade gracefully when it is unavailable.
  */
@@ -65,12 +68,16 @@ function debounce(fn: () => void, ms: number): () => void {
 
 // ---------------------------------------------------------------- matches
 
+function matchKey(matchId: string, puuid: string): string {
+  return `${matchId}|${puuid}`;
+}
+
 let matches: Map<string, MatchSummary> | null = null;
 
 function loadMatches(): Map<string, MatchSummary> {
   if (matches) return matches;
   const stored = readJson<MatchSummary[]>(MATCH_CACHE_KEY, []);
-  matches = new Map(stored.map((m) => [m.matchId, m]));
+  matches = new Map(stored.filter((m) => m && m.matchId).map((m) => [matchKey(m.matchId, m.puuid ?? ""), m]));
   return matches;
 }
 
@@ -79,20 +86,20 @@ const persistMatches = debounce(() => {
   let list = [...map.values()];
   if (list.length > MAX_CACHED_MATCHES) {
     list = list.sort((a, b) => b.createdAt - a.createdAt).slice(0, MAX_CACHED_MATCHES);
-    matches = new Map(list.map((m) => [m.matchId, m]));
+    matches = new Map(list.map((m) => [matchKey(m.matchId, m.puuid ?? ""), m]));
   }
   writeJson(MATCH_CACHE_KEY, list);
 }, 250);
 
 export const matchCache = {
-  get(matchId: string): MatchSummary | undefined {
-    return loadMatches().get(matchId);
+  get(matchId: string, puuid: string): MatchSummary | undefined {
+    return loadMatches().get(matchKey(matchId, puuid));
   },
-  has(matchId: string): boolean {
-    return loadMatches().has(matchId);
+  has(matchId: string, puuid: string): boolean {
+    return loadMatches().has(matchKey(matchId, puuid));
   },
   set(match: MatchSummary): void {
-    loadMatches().set(match.matchId, match);
+    loadMatches().set(matchKey(match.matchId, match.puuid ?? ""), match);
     persistMatches();
   },
   size(): number {
@@ -120,7 +127,7 @@ export const statsCache = {
   get(puuid: string): AccountStats | undefined {
     const entry = loadStats()[puuid];
     if (!entry) return undefined;
-    const list = entry.matchIds.map((id) => matchCache.get(id)).filter((m): m is MatchSummary => !!m);
+    const list = entry.matchIds.map((id) => matchCache.get(id, puuid)).filter((m): m is MatchSummary => !!m);
     return {
       puuid,
       fetchedAt: entry.fetchedAt,
@@ -134,12 +141,12 @@ export const statsCache = {
     const store = loadStats();
     const previous = store[next.puuid];
     const ids = new Set<string>(next.matches.map((m) => m.matchId));
-    for (const m of next.matches) matchCache.set(m);
+    for (const m of next.matches) matchCache.set({ ...m, puuid: m.puuid || next.puuid });
     if (previous) {
       for (const id of previous.matchIds) ids.add(id);
     }
     const ordered = [...ids]
-      .map((id) => matchCache.get(id))
+      .map((id) => matchCache.get(id, next.puuid))
       .filter((m): m is MatchSummary => !!m)
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, MAX_MATCHES_PER_ACCOUNT);

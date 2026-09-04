@@ -43,6 +43,8 @@ export interface LpDelta {
   delta: number;
   /** wins/losses played in the window */
   games: number;
+  wins: number;
+  losses: number;
   /** the baseline snapshot used */
   baseline: RankSnapshot;
   latest: RankSnapshot;
@@ -79,9 +81,13 @@ export function lpDelta(
   const to = snapshotLp(latest);
   if (from < 0 || to < 0) return null;
 
+  const wins = Math.max(0, latest.wins - baseline.wins);
+  const losses = Math.max(0, latest.losses - baseline.losses);
   return {
     delta: to - from,
-    games: Math.max(0, latest.wins + latest.losses - (baseline.wins + baseline.losses)),
+    games: wins + losses,
+    wins,
+    losses,
     baseline,
     latest,
     coversWindow,

@@ -30,7 +30,7 @@ const STEPS: OnboardingStep[] = [
   {
     target: "client-status",
     title: "League client",
-    description: "See which account is signed in, change your online status, reload a stuck client or sign out — all from here.",
+    description: "The running client is detected automatically: see which account is signed in and what it is doing (lobby, champion select, game, post-game), add it to the vault, change your status, reload a stuck client or sign out.",
     icon: MonitorCog,
     position: "right",
   },

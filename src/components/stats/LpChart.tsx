@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, CartesianGrid, ReferenceDot, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { LineChart as LineChartIcon, Table2 } from "lucide-react";
 import type { RankSnapshot } from "@/types/account";
+import type { Milestone, MilestoneKind } from "@/lib/progress";
 import { describeLpValue, formatRank } from "@/lib/rank";
 import { peakSnapshot, snapshotLp } from "@/lib/rank-history";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -11,7 +12,15 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 interface LpChartProps {
   history: RankSnapshot[];
   queue: "Solo" | "Flex";
+  /** Promotions, demotions and decay to mark on the curve */
+  markers?: Milestone[];
 }
+
+const MARKER_FILL: Record<MilestoneKind, string> = {
+  promoted: "hsl(var(--brass))",
+  demoted: "hsl(var(--loss))",
+  decay: "hsl(var(--warning))",
+};
 
 interface Point {
   t: number;
@@ -41,8 +50,16 @@ function LpTooltip({ active, payload }: any) {
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
 /** Rank progression over time on the absolute LP scale. Single series, emphasis form. */
-export function LpChart({ history, queue }: LpChartProps) {
+export function LpChart({ history, queue, markers = [] }: LpChartProps) {
   const [showTable, setShowTable] = useState(false);
+
+  const marks = useMemo(
+    () =>
+      markers
+        .map((m) => ({ key: `${m.kind}-${m.t}`, t: new Date(m.t).getTime(), lp: snapshotLp(m.to), kind: m.kind }))
+        .filter((m) => m.lp >= 0 && !Number.isNaN(m.t)),
+    [markers],
+  );
 
   const data = useMemo<Point[]>(
     () =>
@@ -168,6 +185,9 @@ export function LpChart({ history, queue }: LpChartProps) {
                 activeDot={{ r: 4, strokeWidth: 0, fill: "hsl(var(--primary))" }}
                 isAnimationActive={false}
               />
+              {marks.map((m) => (
+                <ReferenceDot key={m.key} x={m.t} y={m.lp} r={4.5} fill={MARKER_FILL[m.kind]} stroke="hsl(var(--background))" strokeWidth={1.5} isFront />
+              ))}
             </AreaChart>
           </ResponsiveContainer>
         </div>

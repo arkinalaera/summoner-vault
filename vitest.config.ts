@@ -9,6 +9,9 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "electron/**/*.test.ts"],
+    // The mock-client integration suite waits on real sockets; under a full parallel run the
+    // default 5 s per test is too tight.
+    testTimeout: 20000,
   },
 });

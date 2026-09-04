@@ -1,14 +1,20 @@
-import { NavLink } from "react-router-dom";
-import { BarChart3, Check, LogOut, MonitorCog, PanelLeftClose, PanelLeftOpen, Power, Settings, Swords, Vault, Zap } from "lucide-react";
+import { Link, NavLink, useNavigate } from "react-router-dom";
+import { useEffect } from "react";
+import { BarChart3, Check, Download, Hourglass, LogOut, MonitorCog, PanelLeftClose, PanelLeftOpen, Plus, Power, Rocket, Settings, ShieldAlert, Square, Swords, Users, Vault, Zap } from "lucide-react";
 import chestIcon from "/resources/chest.ico";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ChampionSelect } from "@/components/common/ChampionSelect";
+import { ClientActivity } from "@/components/client/ClientActivity";
 import { AVAILABILITY_LABEL, useClient, type Availability } from "@/state/client-context";
+import { POSITION_LABEL, PRIMARY_POSITIONS, SECONDARY_POSITIONS } from "@/lib/automation";
+import { useLcu } from "@/state/lcu-context";
 import { useAccounts } from "@/state/accounts-context";
 import { getProfileIconUrl } from "@/lib/ddragon";
+import { findVaultAccount, isActivePhase, phaseLabel } from "@/lib/lcu";
 import { cn } from "@/lib/utils";
 
 interface SidebarProps {
@@ -19,6 +25,7 @@ interface SidebarProps {
 const NAV = [
   { to: "/", label: "Accounts", icon: Vault, onboarding: "nav-accounts" },
   { to: "/insights", label: "Insights", icon: BarChart3, onboarding: "nav-insights" },
+  { to: "/customs", label: "Customs", icon: Users, onboarding: "nav-customs" },
   { to: "/settings", label: "Settings", icon: Settings, onboarding: "settings" },
 ];
 
@@ -36,13 +43,51 @@ function SectionLabel({ children, collapsed }: { children: string; collapsed: bo
 
 export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const client = useClient();
-  const { accounts } = useAccounts();
-  const { status } = client;
+  const lcu = useLcu();
+  const navigate = useNavigate();
+  const { accounts, refreshConnectedDecay, refreshingDecay } = useAccounts();
+  const { status } = lcu;
+  const summoner = status.loggedIn ? status.summoner : null;
 
-  const connectedAccount = status.loggedIn ? accounts.find((a) => (status.puuid && a.puuid === status.puuid) || (status.gameName && a.summonerName.toLowerCase() === `${status.gameName}#${status.tagLine ?? ""}`.toLowerCase())) : undefined;
-  const connectedName = status.loggedIn ? (status.gameName ? `${status.gameName}#${status.tagLine ?? ""}` : status.summonerName || "Signed in") : status.clientRunning ? "Client open, not signed in" : "Client closed";
+  const connectedAccount = summoner ? findVaultAccount(accounts, { puuid: summoner.puuid, name: summoner.riotId }) : undefined;
+  const connectedName = summoner
+    ? summoner.riotId || "Signed in"
+    : status.restricted
+      ? "Client unavailable here"
+      : status.state === "connecting"
+        ? "Connecting to the client…"
+        : status.clientRunning
+          ? "Client open, not signed in"
+          : "Client closed";
 
-  const dotClass = status.loggedIn ? "bg-win animate-pulse-dot" : status.clientRunning ? "bg-warning" : "bg-muted-foreground/50";
+  const detail = status.restricted
+    ? "Riot does not allow client apps in this region"
+    : summoner
+      ? [connectedAccount ? connectedAccount.accountName || "In your vault" : "Not in your vault", status.region ?? undefined, isActivePhase(lcu.activity.phase) ? phaseLabel(lcu.activity.phase) : undefined].filter(Boolean).join(" · ")
+      : status.patch && !status.patch.isUpToDate
+        ? `Patching ${Math.round(status.patch.percentPatched)}%`
+        : status.clientRunning
+          ? "Waiting for sign-in"
+          : "Start it from an account";
+
+  const dotClass = status.restricted
+    ? "bg-loss"
+    : summoner
+      ? "bg-win animate-pulse-dot"
+      : status.state === "connecting" || status.clientRunning
+        ? "bg-warning"
+        : "bg-muted-foreground/50";
+
+  const canAddFromClient = !!summoner && !connectedAccount && !status.restricted;
+
+  const autopilot = client.autopilot;
+  const selectedQueue = autopilot.queues.find((q) => q.queueId === autopilot.settings.queueId) ?? autopilot.queues[0];
+  const canQueue = !!summoner && !status.restricted && lcu.isConnected;
+  const { refreshAutopilotQueues } = client;
+  // The client's own queue names and availability, once it is reachable
+  useEffect(() => {
+    if (lcu.isConnected && status.loggedIn) void refreshAutopilotQueues();
+  }, [lcu.isConnected, status.loggedIn, refreshAutopilotQueues]);
 
   return (
     <aside
@@ -95,11 +140,11 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
         <div data-onboarding="client-status" className={cn("rounded-lg border border-border bg-background/40", collapsed ? "p-2" : "p-3")}>
           <div className={cn("flex items-center gap-2.5", collapsed && "justify-center")}>
             <div className="relative shrink-0">
-              {status.loggedIn && status.profileIconId ? (
-                <img src={getProfileIconUrl(status.profileIconId)} alt="" className="h-8 w-8 rounded-full border border-border object-cover" />
+              {summoner && summoner.profileIconId ? (
+                <img src={getProfileIconUrl(summoner.profileIconId)} alt="" className="h-8 w-8 rounded-full border border-border object-cover" />
               ) : (
                 <div className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-elevated">
-                  <MonitorCog className="h-4 w-4 text-muted-foreground" />
+                  {status.restricted ? <ShieldAlert className="h-4 w-4 text-loss" /> : <MonitorCog className="h-4 w-4 text-muted-foreground" />}
                 </div>
               )}
               <span className={cn("absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-card", dotClass)} aria-hidden />
@@ -109,16 +154,23 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
                 <div className="truncate text-sm font-medium" title={connectedName}>
                   {connectedName}
                 </div>
-                <div className="truncate text-[11px] text-muted-foreground">
-                  {status.loggedIn ? (connectedAccount ? connectedAccount.accountName || "In your vault" : "Not in your vault") : status.clientRunning ? "Waiting for sign-in" : "Start it from an account"}
+                <div className="truncate text-[11px] text-muted-foreground" title={detail}>
+                  {detail}
                 </div>
               </div>
             )}
+            {collapsed && <span className="sr-only">{connectedName}</span>}
           </div>
 
           {!collapsed && (
             <div className="mt-3 space-y-2">
-              <Select value={client.availability} onValueChange={(v) => client.setAvailability(v as Availability)} disabled={!status.loggedIn}>
+              {canAddFromClient && (
+                <Button size="sm" className="h-8 w-full text-xs" onClick={() => navigate("/", { state: { addFromClient: true } })} title="Create a vault entry for the signed-in account">
+                  <Plus className="h-3.5 w-3.5" />
+                  Add {summoner?.gameName || "this account"} to the vault
+                </Button>
+              )}
+              <Select value={client.availability} onValueChange={(v) => client.setAvailability(v as Availability)} disabled={!summoner}>
                 <SelectTrigger className="h-8 text-xs" aria-label="Availability" data-onboarding="availability">
                   <span className={cn("mr-2 h-2 w-2 shrink-0 rounded-full", AVAILABILITY_DOT[client.availability])} aria-hidden />
                   <SelectValue placeholder="Status" />
@@ -134,12 +186,37 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
                   ))}
                 </SelectContent>
               </Select>
+              {summoner && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 w-full text-xs"
+                  onClick={() => void refreshConnectedDecay()}
+                  disabled={refreshingDecay}
+                  title="Read the decay countdown of the signed-in account from the client"
+                >
+                  <Hourglass className={cn("h-3.5 w-3.5", refreshingDecay && "animate-spin")} />
+                  {refreshingDecay ? "Reading decay…" : "Refresh decay"}
+                </Button>
+              )}
+              {canQueue &&
+                (autopilot.status.active ? (
+                  <Button variant="outline" size="sm" className="h-8 w-full text-xs text-loss hover:text-loss" onClick={() => void client.stopAutopilot()} title="Stop the autopilot (leaves the queue, never a game)" data-testid="autopilot-stop">
+                    <Square className="h-3.5 w-3.5" />
+                    Stop autopilot
+                  </Button>
+                ) : (
+                  <Button size="sm" className="h-8 w-full text-xs" onClick={() => void client.startAutopilot()} title="Open the lobby, set the roles and start the queue" data-testid="autopilot-queue-now">
+                    <Rocket className="h-3.5 w-3.5" />
+                    Queue now · {selectedQueue?.label ?? "queue"}
+                  </Button>
+                ))}
               <div className="flex gap-1.5">
-                <Button variant="outline" size="sm" className="h-8 flex-1 text-xs" onClick={client.refreshClient} disabled={!status.clientRunning || client.refreshingClient} title="Reload the client interface (fixes a stuck client)">
+                <Button variant="outline" size="sm" className="h-8 flex-1 text-xs" onClick={client.refreshClient} disabled={!status.clientRunning || client.refreshingClient} title="Restart the client interface (fixes a stuck client)">
                   <MonitorCog className={cn("h-3.5 w-3.5", client.refreshingClient && "animate-spin")} />
                   Reload UI
                 </Button>
-                <Button variant="outline" size="sm" className="h-8 flex-1 text-xs" onClick={client.logoutClient} disabled={!status.loggedIn || client.loggingOut} title="Sign the current account out of the client">
+                <Button variant="outline" size="sm" className="h-8 flex-1 text-xs" onClick={client.logoutClient} disabled={!summoner || client.loggingOut} title="Sign the current account out of the client">
                   <LogOut className="h-3.5 w-3.5" />
                   Sign out
                 </Button>
@@ -147,6 +224,8 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
             </div>
           )}
         </div>
+
+        {!collapsed && <ClientActivity autoAccept={client.autoAccept} />}
 
         {/* Automation */}
         <SectionLabel collapsed={collapsed}>Automation</SectionLabel>
@@ -201,15 +280,107 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
               {collapsed && <TooltipContent side="right">Auto pick & ban {client.autoPickBan.enabled ? "on" : "off"}</TooltipContent>}
             </Tooltip>
             {!collapsed && client.autoPickBan.enabled && (
-              <div className="grid grid-cols-2 gap-1.5 px-3 pb-2 pt-1">
-                <div>
-                  <span className="eyebrow block pb-1 text-[10px]">Pick</span>
-                  <ChampionSelect value={client.autoPickBan.pickChampionId} onValueChange={(id) => client.setAutoPickBan({ pickChampionId: id })} placeholder="Champion" className="h-8 w-full text-xs" />
+              <div className="px-3 pb-2 pt-1">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <span className="eyebrow block pb-1 text-[10px]">Pick</span>
+                    <ChampionSelect value={client.autoPickBan.pickChampionId} onValueChange={(id) => client.setAutoPickBan({ pickChampionId: id })} placeholder="Champion" className="h-8 w-full text-xs" />
+                  </div>
+                  <div>
+                    <span className="eyebrow block pb-1 text-[10px]">Ban</span>
+                    <ChampionSelect value={client.autoPickBan.banChampionId} onValueChange={(id) => client.setAutoPickBan({ banChampionId: id })} placeholder="Champion" className="h-8 w-full text-xs" />
+                  </div>
                 </div>
-                <div>
-                  <span className="eyebrow block pb-1 text-[10px]">Ban</span>
-                  <ChampionSelect value={client.autoPickBan.banChampionId} onValueChange={(id) => client.setAutoPickBan({ banChampionId: id })} placeholder="Champion" className="h-8 w-full text-xs" />
-                </div>
+                <Link to="/settings#automation" className="mt-1.5 block text-[11px] text-primary hover:underline">
+                  Per role, with fallbacks…
+                </Link>
+              </div>
+            )}
+          </div>
+
+          {/* Queue autopilot */}
+          <div data-onboarding="autopilot" className="rounded-lg">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <label
+                  className={cn(
+                    "flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors hover:bg-accent",
+                    collapsed && "justify-center px-0",
+                  )}
+                >
+                  <Rocket className={cn("h-[18px] w-[18px] shrink-0", autopilot.settings.queueAfterLogin || autopilot.status.active ? "text-primary" : "text-muted-foreground")} />
+                  {!collapsed && (
+                    <>
+                      <span className="flex-1">
+                        <span className="block font-medium">Queue after login</span>
+                        <span className="block text-[11px] text-muted-foreground">Lobby, roles and queue on their own</span>
+                      </span>
+                      <Switch checked={autopilot.settings.queueAfterLogin} onCheckedChange={(v) => void client.setAutopilotSettings({ queueAfterLogin: v })} disabled={!autopilot.loaded} aria-label="Queue after login" />
+                    </>
+                  )}
+                  {collapsed && <span className="sr-only">Queue after login</span>}
+                </label>
+              </TooltipTrigger>
+              {collapsed && <TooltipContent side="right">Queue after login {autopilot.settings.queueAfterLogin ? "on" : "off"}</TooltipContent>}
+            </Tooltip>
+            {!collapsed && (
+              <div className="space-y-1.5 px-3 pb-2 pt-1">
+                <Select value={String(autopilot.settings.queueId)} onValueChange={(v) => void client.setAutopilotSettings({ queueId: Number(v) })} disabled={!autopilot.loaded}>
+                  <SelectTrigger className="h-8 text-xs" aria-label="Queue">
+                    <SelectValue placeholder="Queue" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {autopilot.queues.map((q) => (
+                      <SelectItem key={q.queueId} value={String(q.queueId)} disabled={!q.available}>
+                        {q.label}
+                        {!q.available ? " · unavailable" : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {selectedQueue?.needsPositions && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Select value={autopilot.settings.primary} onValueChange={(v) => void client.setAutopilotSettings({ primary: v as LobbyPosition })}>
+                      <SelectTrigger className="h-8 text-xs" aria-label="Primary role">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {PRIMARY_POSITIONS.map((p) => (
+                          <SelectItem key={p} value={p}>
+                            {POSITION_LABEL[p]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Select value={autopilot.settings.secondary} onValueChange={(v) => void client.setAutopilotSettings({ secondary: v as LobbyPosition })}>
+                      <SelectTrigger className="h-8 text-xs" aria-label="Secondary role">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {SECONDARY_POSITIONS.map((p) => (
+                          <SelectItem key={p} value={p}>
+                            {POSITION_LABEL[p]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+                <label className="flex items-center gap-2 text-xs">
+                  <Switch checked={autopilot.settings.keepPlaying} onCheckedChange={(v) => void client.setAutopilotSettings({ keepPlaying: v })} aria-label="Keep playing" className="scale-90" />
+                  <span className="flex-1">Keep playing</span>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={autopilot.settings.games}
+                    onChange={(e) => void client.setAutopilotSettings({ games: Math.max(1, Math.min(10, Number(e.target.value) || 1)) })}
+                    disabled={!autopilot.settings.keepPlaying}
+                    className="h-7 w-14 px-2 text-xs tnum"
+                    aria-label="Games to play"
+                  />
+                  <span className="text-muted-foreground">games</span>
+                </label>
               </div>
             )}
           </div>
@@ -217,14 +388,34 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
 
         {collapsed && (
           <div className="mt-2 flex justify-center">
-            <Zap className={cn("h-3.5 w-3.5", client.autoAccept || client.autoPickBan.enabled ? "text-primary" : "text-muted-foreground/40")} aria-hidden />
+            <Zap className={cn("h-3.5 w-3.5", client.autoAccept || client.autoPickBan.enabled || autopilot.settings.queueAfterLogin ? "text-primary" : "text-muted-foreground/40")} aria-hidden />
           </div>
         )}
       </div>
 
       {/* Footer */}
       <div className={cn("flex items-center gap-1 border-t border-border p-2", collapsed ? "flex-col" : "justify-between")}>
-        {!collapsed && <span className="px-2 text-[11px] text-muted-foreground tnum">{client.appVersion ? `v${client.appVersion}` : ""}</span>}
+        {!collapsed && (
+          <span className="flex min-w-0 items-center gap-1.5 px-2 text-[11px] text-muted-foreground tnum">
+            <span>{client.appVersion ? `v${client.appVersion}` : ""}</span>
+            {client.update.updateAvailable && client.update.latest && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={() => client.openExternal(client.update.latest!.url)}
+                    className="inline-flex items-center gap-1 rounded-md bg-primary/12 px-1.5 py-0.5 font-medium text-primary transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    data-testid="update-available"
+                  >
+                    <Download className="h-3 w-3" />
+                    {client.update.latest.version} available
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="top">Open the release page in your browser</TooltipContent>
+              </Tooltip>
+            )}
+          </span>
+        )}
         <div className={cn("flex items-center gap-1", collapsed && "flex-col")}>
           <Tooltip>
             <TooltipTrigger asChild>

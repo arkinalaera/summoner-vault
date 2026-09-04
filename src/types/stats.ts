@@ -53,6 +53,9 @@ export interface MatchSummary {
   endedAt: number;
 
   teammates: MatchTeammate[];
+
+  /** Where the summary came from: the Riot API (default) or the League client (LCU). */
+  source?: "riot" | "lcu";
 }
 
 export interface ChampionMastery {

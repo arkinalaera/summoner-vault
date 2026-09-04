@@ -38,6 +38,17 @@ describe("sortAccounts", () => {
     expect(sortAccounts(list, "decay").map((a) => a.id)).toEqual(["soon", "far", "none"]);
   });
 
+  it("ignores decay readings too old to mean anything", () => {
+    const stale = new Date(Date.now() - 70 * 24 * 60 * 60 * 1000).toISOString();
+    const fresh = new Date().toISOString();
+    const list = [
+      account({ id: "stale", soloDecayDays: 4, decayLastUpdated: stale }),
+      account({ id: "fresh", soloDecayDays: 9, decayLastUpdated: fresh }),
+    ];
+    // The stale account would estimate to 0 days and hijack the top spot
+    expect(sortAccounts(list, "decay").map((a) => a.id)).toEqual(["fresh", "stale"]);
+  });
+
   it("sorts by name case-insensitively and keeps custom order", () => {
     const list = [account({ id: "b", summonerName: "bravo#EUW" }), account({ id: "a", summonerName: "Alpha#EUW" })];
     expect(sortAccounts(list, "name").map((a) => a.id)).toEqual(["a", "b"]);

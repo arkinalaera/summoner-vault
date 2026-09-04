@@ -1,11 +1,10 @@
 import { Hourglass } from "lucide-react";
-import { getDecayInfo } from "@/lib/decay";
+import { accountDecay, type AccountDecayFields, type DecayInfo } from "@/lib/decay";
+import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 interface DecayPillProps {
-  soloDays?: number;
-  flexDays?: number;
-  lastUpdated?: string;
+  account: AccountDecayFields;
   className?: string;
 }
 
@@ -23,31 +22,40 @@ const toneClass = {
   ok: "border-border bg-elevated text-muted-foreground",
 };
 
-/** Compact decay indicator for both queues. Renders nothing when no decay data exists. */
-export function DecayPill({ soloDays, flexDays, lastUpdated, className }: DecayPillProps) {
-  const solo = getDecayInfo(soloDays, lastUpdated);
-  const flex = getDecayInfo(flexDays, lastUpdated);
-  const parts: { label: string; days: number; estimate: boolean }[] = [];
-  if (solo.days !== undefined && solo.days >= 0) parts.push({ label: "Solo", days: solo.days, estimate: solo.isEstimate });
-  if (flex.days !== undefined && flex.days >= 0) parts.push({ label: "Flex", days: flex.days, estimate: flex.isEstimate });
+function part(label: string, decay: DecayInfo): { label: string; text: string; days: number | null; title: string } | null {
+  if (decay.isStale) return { label, text: "?", days: null, title: `${label}: last reading too old to count from` };
+  if (decay.days === undefined || decay.days < 0) return null;
+  return {
+    label,
+    text: `${decay.isEstimate ? "~" : ""}${decay.days}d`,
+    days: decay.days,
+    title: `${label}: ${decay.isEstimate ? "about " : ""}${decay.days} day${decay.days === 1 ? "" : "s"} until decay${decay.isExact ? " (exact)" : ""}`,
+  };
+}
+
+/** Compact decay indicator for both queues. Renders nothing when the account does not decay. */
+export function DecayPill({ account, className }: DecayPillProps) {
+  const parts = [part("Solo", accountDecay(account, "solo")), part("Flex", accountDecay(account, "flex"))].filter(
+    (p): p is NonNullable<typeof p> => p !== null,
+  );
   if (parts.length === 0) return null;
 
-  const worst = Math.min(...parts.map((p) => p.days));
-  const tone = decayTone(worst);
-  const title = parts.map((p) => `${p.label}: ${p.estimate ? "about " : ""}${p.days} day${p.days === 1 ? "" : "s"} until decay`).join(" · ");
+  const known = parts.map((p) => p.days).filter((d): d is number => d !== null);
+  const tone = known.length ? decayTone(Math.min(...known)) : "ok";
+  const stale = known.length === 0;
+  const suffix = account.decayLastUpdated ? ` · read ${formatRelative(account.decayLastUpdated)}` : "";
 
   return (
     <span
-      className={cn("inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 text-[11px] font-medium tnum", toneClass[tone], className)}
-      title={title}
+      className={cn("inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 text-[11px] font-medium tnum", toneClass[tone], stale && "opacity-70", className)}
+      title={`${parts.map((p) => p.title).join(" · ")}${suffix}`}
     >
       <Hourglass className="h-3 w-3" aria-hidden />
       <span className="sr-only">Decay</span>
       {parts.map((p, i) => (
         <span key={p.label} className="whitespace-nowrap">
           {i > 0 && <span className="mx-0.5 opacity-50">·</span>}
-          {p.label} {p.estimate ? "~" : ""}
-          {p.days}d
+          {p.label} {p.text}
         </span>
       ))}
     </span>

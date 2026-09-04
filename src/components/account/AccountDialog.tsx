@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { Account, Region } from "@/types/account";
-import { Eye, EyeOff, Loader2, Search } from "lucide-react";
+import { Eye, EyeOff, Loader2, MonitorCog, Search } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,19 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { TagBadge } from "@/components/account/TagBadge";
 import { REGIONS } from "@/constants/game";
 import { describeRiotError, fetchSummonerData } from "@/lib/riot-api";
+import { getProfileIconUrl } from "@/lib/ddragon";
+import { useLcu } from "@/state/lcu-context";
+import { AVAILABILITY_LABEL, type Availability } from "@/state/client-context";
 import { useToast } from "@/hooks/use-toast";
+
+/** Values known before the dialog opens (e.g. the account signed in to the League client). */
+export interface AccountPrefill {
+  summonerName?: string;
+  region?: Region;
+  puuid?: string;
+  iconUrl?: string;
+  level?: number;
+}
 
 interface AccountDialogProps {
   open: boolean;
@@ -18,6 +30,7 @@ interface AccountDialogProps {
   account?: Account;
   onSave: (account: Account) => void | Promise<void>;
   existingTags?: string[];
+  prefill?: AccountPrefill;
 }
 
 interface FormState {
@@ -28,43 +41,67 @@ interface FormState {
   password: string;
   notes: string;
   tags: string[];
+  /** "" keeps whatever status the client has */
+  preferredAvailability: "" | Availability;
 }
 
-const EMPTY: FormState = { summonerName: "", accountName: "", region: "EUW", login: "", password: "", notes: "", tags: [] };
+interface Preview {
+  name: string;
+  iconUrl: string;
+  level: number;
+  rank: string;
+  /** PUUID known for this Riot ID (from the Riot API or the League client) */
+  puuid?: string;
+  /** true when `puuid` is the League client's id, which is not the Riot API's */
+  fromClient?: boolean;
+}
+
+const EMPTY: FormState = { summonerName: "", accountName: "", region: "EUW", login: "", password: "", notes: "", tags: [], preferredAvailability: "" };
+const KEEP_STATUS = "keep";
 
 const SUGGESTED_TAGS = ["Main", "Smurf", "Shared", "Flex only", "Decay watch"];
 
-export function AccountDialog({ open, onOpenChange, account, onSave, existingTags = [] }: AccountDialogProps) {
+export function AccountDialog({ open, onOpenChange, account, onSave, existingTags = [], prefill }: AccountDialogProps) {
   const { toast } = useToast();
+  const lcu = useLcu();
   const [form, setForm] = useState<FormState>(EMPTY);
   const [showPassword, setShowPassword] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [preview, setPreview] = useState<{ name: string; iconUrl: string; level: number; rank: string } | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
   const [tagInput, setTagInput] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open) return;
-    setForm(
-      account
-        ? {
-            summonerName: account.summonerName,
-            accountName: account.accountName ?? "",
-            region: account.region,
-            login: account.login,
-            password: account.password,
-            notes: account.notes ?? "",
-            tags: account.tags ?? [],
-          }
-        : EMPTY,
-    );
-    setPreview(null);
+    if (account) {
+      setForm({
+        summonerName: account.summonerName,
+        accountName: account.accountName ?? "",
+        region: account.region,
+        login: account.login,
+        password: account.password,
+        notes: account.notes ?? "",
+        tags: account.tags ?? [],
+        preferredAvailability: account.preferredAvailability ?? "",
+      });
+      setPreview(null);
+    } else {
+      setForm({ ...EMPTY, summonerName: prefill?.summonerName ?? "", region: prefill?.region ?? EMPTY.region });
+      setPreview(
+        prefill?.summonerName
+          ? { name: prefill.summonerName, iconUrl: prefill.iconUrl ?? "", level: prefill.level ?? 0, rank: "Signed in to the League client", puuid: prefill.puuid, fromClient: true }
+          : null,
+      );
+    }
     setShowPassword(false);
     setTagInput("");
-  }, [account, open]);
+  }, [account, open, prefill]);
 
   const riotIdValid = useMemo(() => /^.{3,16}#.{2,5}$/.test(form.summonerName.trim()), [form.summonerName]);
   const canSubmit = form.summonerName.trim().length > 0 && form.login.trim().length > 0 && form.password.length > 0 && !saving;
+
+  const clientSummoner = lcu.isConnected && lcu.status.loggedIn ? lcu.status.summoner : null;
+  const clientMatchesForm = !!clientSummoner && clientSummoner.riotId.toLowerCase() === form.summonerName.trim().toLowerCase();
 
   const suggestions = useMemo(() => {
     const pool = [...new Set([...existingTags, ...SUGGESTED_TAGS])];
@@ -91,6 +128,19 @@ export function AccountDialog({ open, onOpenChange, account, onSave, existingTag
     }
   };
 
+  const useClientAccount = () => {
+    if (!clientSummoner) return;
+    setForm((f) => ({ ...f, summonerName: clientSummoner.riotId, region: lcu.status.region ?? f.region }));
+    setPreview({
+      name: clientSummoner.riotId,
+      iconUrl: getProfileIconUrl(clientSummoner.profileIconId),
+      level: clientSummoner.summonerLevel,
+      rank: "Signed in to the League client",
+      puuid: clientSummoner.puuid,
+      fromClient: true,
+    });
+  };
+
   const handleCheck = async () => {
     if (!form.summonerName.trim()) {
       toast({ title: "Enter a Riot ID first", description: "Use the name#tag format, for example Faker#KR1.", variant: "destructive" });
@@ -104,10 +154,32 @@ export function AccountDialog({ open, onOpenChange, account, onSave, existingTag
         iconUrl: data.iconUrl,
         level: data.summonerLevel,
         rank: data.soloRankTier === "Unranked" ? "Unranked" : `${data.soloRankTier.charAt(0)}${data.soloRankTier.slice(1).toLowerCase()} ${data.soloRankDivision ?? ""} · ${data.soloLeaguePoints} LP`,
+        puuid: data.puuid,
       });
       setForm((f) => ({ ...f, summonerName: data.summonerName }));
     } catch (error) {
       const desc = describeRiotError(error);
+      // Without the Riot API, the League client can still confirm the account exists on this region
+      if (window.api?.lcuLookupSummoner && lcu.isConnected && lcu.status.region === form.region) {
+        try {
+          const [gameName, tagLine = ""] = form.summonerName.trim().split("#");
+          const lookup = await window.api.lcuLookupSummoner({ gameName: gameName.trim(), tagLine: tagLine.trim() });
+          if (lookup.summoner) {
+            setPreview({
+              name: lookup.summoner.riotId,
+              iconUrl: getProfileIconUrl(lookup.summoner.profileIconId),
+              level: lookup.summoner.summonerLevel,
+              rank: "Found through the League client",
+              puuid: lookup.summoner.puuid,
+              fromClient: true,
+            });
+            setForm((f) => ({ ...f, summonerName: lookup.summoner!.riotId }));
+            return;
+          }
+        } catch (lookupError) {
+          console.warn("[account-dialog] client lookup failed:", lookupError);
+        }
+      }
       setPreview(null);
       toast({ title: desc.title, description: desc.description, variant: "destructive" });
     } finally {
@@ -119,24 +191,30 @@ export function AccountDialog({ open, onOpenChange, account, onSave, existingTag
     event.preventDefault();
     if (!canSubmit) return;
     const now = new Date().toISOString();
+    const summonerName = form.summonerName.trim();
+    const previewPuuid = preview && preview.name.toLowerCase() === summonerName.toLowerCase() ? preview.puuid : undefined;
+    const keepsIdentity = !!account && account.summonerName.toLowerCase() === summonerName.toLowerCase() && account.region === form.region;
     const saved: Account = {
       ...(account ?? { rankTier: "Unranked", gamesCount: 0, createdAt: now }),
       id: account?.id ?? crypto.randomUUID(),
-      summonerName: form.summonerName.trim(),
+      summonerName,
       accountName: form.accountName.trim(),
       region: form.region,
       login: form.login.trim(),
       password: form.password,
       notes: form.notes.trim() || undefined,
       tags: form.tags,
+      preferredAvailability: form.preferredAvailability || undefined,
       updatedAt: now,
       rankTier: account?.rankTier ?? "Unranked",
       gamesCount: account?.gamesCount ?? 0,
       createdAt: account?.createdAt ?? now,
-      // A changed Riot ID or region invalidates the stored PUUID
-      puuid: account && account.summonerName.toLowerCase() === form.summonerName.trim().toLowerCase() && account.region === form.region ? account.puuid : undefined,
+      // A changed Riot ID or region invalidates the stored ids
+      puuid: keepsIdentity ? account?.puuid : preview?.fromClient ? undefined : previewPuuid,
+      lcuPuuid: keepsIdentity ? account?.lcuPuuid : preview?.fromClient ? previewPuuid : undefined,
     };
-    if (preview && !account) saved.iconUrl = preview.iconUrl;
+    if (preview && !account && preview.iconUrl) saved.iconUrl = preview.iconUrl;
+    if (preview && !account && preview.level) saved.summonerLevel = preview.level;
     setSaving(true);
     try {
       await onSave(saved);
@@ -178,6 +256,12 @@ export function AccountDialog({ open, onOpenChange, account, onSave, existingTag
                   </Button>
                 </div>
                 {!riotIdValid && form.summonerName.length > 0 && <p className="text-xs text-warning">Use the name#tag format, e.g. Faker#KR1.</p>}
+                {clientSummoner && !account && !clientMatchesForm && (
+                  <button type="button" onClick={useClientAccount} className="inline-flex items-center gap-1.5 text-xs text-primary hover:underline">
+                    <MonitorCog className="h-3.5 w-3.5" />
+                    Use the signed-in account ({clientSummoner.riotId})
+                  </button>
+                )}
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="region">Region</Label>
@@ -198,11 +282,12 @@ export function AccountDialog({ open, onOpenChange, account, onSave, existingTag
 
             {preview && (
               <div className="flex items-center gap-3 rounded-lg border border-win/30 bg-win/10 px-3 py-2 text-sm">
-                <img src={preview.iconUrl} alt="" className="h-9 w-9 rounded-full border border-border" />
+                {preview.iconUrl ? <img src={preview.iconUrl} alt="" className="h-9 w-9 rounded-full border border-border" /> : <span className="h-9 w-9 rounded-full border border-border bg-elevated" aria-hidden />}
                 <div className="min-w-0 leading-tight">
                   <div className="truncate font-medium">{preview.name}</div>
                   <div className="text-xs text-muted-foreground">
-                    Level {preview.level} · {preview.rank}
+                    {preview.level ? `Level ${preview.level} · ` : ""}
+                    {preview.rank}
                   </div>
                 </div>
                 <span className="ml-auto text-xs font-medium text-win">Found</span>
@@ -249,6 +334,25 @@ export function AccountDialog({ open, onOpenChange, account, onSave, existingTag
               </div>
             </div>
             <p className="text-xs text-muted-foreground">Used only by one-click login. Encrypted with a key tied to this computer.</p>
+            <div className="grid gap-1.5 sm:grid-cols-[1fr_200px] sm:items-center">
+              <div>
+                <Label htmlFor="preferredAvailability">Status after login</Label>
+                <p className="text-xs text-muted-foreground">Applied to the client once a one-click login of this account is confirmed.</p>
+              </div>
+              <Select value={form.preferredAvailability || KEEP_STATUS} onValueChange={(v) => setForm((f) => ({ ...f, preferredAvailability: v === KEEP_STATUS ? "" : (v as Availability) }))}>
+                <SelectTrigger id="preferredAvailability">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={KEEP_STATUS}>Keep the client's status</SelectItem>
+                  {(Object.keys(AVAILABILITY_LABEL) as Availability[]).map((key) => (
+                    <SelectItem key={key} value={key}>
+                      {AVAILABILITY_LABEL[key]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </section>
 
           {/* Tags & notes */}

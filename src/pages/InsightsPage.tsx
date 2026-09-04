@@ -2,12 +2,14 @@ import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Account } from "@/types/account";
 import type { RankTier } from "@/types/account";
-import { BarChart3, Crown, Hourglass, Trophy, UserRound, Vault } from "lucide-react";
+import { BarChart3, CalendarDays, Crown, Hourglass, Milestone as MilestoneIcon, Trophy, UserRound } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState } from "@/components/common/EmptyState";
 import { StatTile } from "@/components/stats/StatTile";
 import { Sparkline } from "@/components/stats/Sparkline";
 import { RecordsGrid } from "@/components/stats/RecordsGrid";
+import { MilestoneBadge } from "@/components/stats/RankProgress";
+import { milestoneDetail, milestones, milestoneTitle, RANKED_QUEUE_LABEL, vaultToday, type Milestone } from "@/lib/progress";
 import { RankChip } from "@/components/account/RankChip";
 import { DecayPill } from "@/components/account/DecayPill";
 import { TagBadge } from "@/components/account/TagBadge";
@@ -25,6 +27,28 @@ import { cn } from "@/lib/utils";
 
 interface VaultRecord extends RecordEntry {
   account: Account;
+}
+
+interface VaultMilestone extends Milestone {
+  account: Account;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MILESTONE_DAYS = 30;
+const MILESTONE_LIMIT = 8;
+
+/** Promotions, demotions and decay of every account over the last `days`, newest first. */
+function vaultMilestones(accounts: Account[], days: number, now = Date.now()): VaultMilestone[] {
+  const since = now - days * DAY_MS;
+  const out: VaultMilestone[] = [];
+  for (const account of accounts) {
+    for (const queue of ["solo", "flex"] as const) {
+      for (const m of milestones(queue === "solo" ? account.rankHistory : account.flexRankHistory, queue)) {
+        if (Date.parse(m.t) >= since) out.push({ ...m, account });
+      }
+    }
+  }
+  return out.sort((a, b) => Date.parse(b.t) - Date.parse(a.t));
 }
 
 function vaultRecords(accounts: Account[]): { records: VaultRecord[]; covered: number } {
@@ -89,6 +113,9 @@ export default function InsightsPage() {
     [accounts],
   );
   const vault = useMemo(() => vaultRecords(accounts), [accounts]);
+  const today = useMemo(() => vaultToday(accounts), [accounts]);
+  const todayById = useMemo(() => new Map(today.played.map((d) => [d.account.id, d])), [today]);
+  const feed = useMemo(() => vaultMilestones(accounts, MILESTONE_DAYS), [accounts]);
 
   const open = (id: string) => navigate("/", { state: { expand: id } });
 
@@ -108,7 +135,13 @@ export default function InsightsPage() {
       <PageHeader title="Insights" description={`${pluralize(accounts.length, "account")} · a ladder of your own`} />
 
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-        <StatTile label="Accounts" icon={Vault} value={accounts.length} hint={`${accounts.filter((a) => a.rankTier !== "Unranked").length} ranked in solo`} />
+        <StatTile
+          label="Today"
+          icon={CalendarDays}
+          value={today.games === 0 ? "—" : `${formatSigned(today.lp)} LP`}
+          tone={today.games === 0 ? "default" : today.lp > 0 ? "win" : today.lp < 0 ? "loss" : "default"}
+          hint={today.games === 0 ? "No ranked game yet today" : `${pluralize(today.games, "game")} · ${today.wins}W ${today.losses}L · ${pluralize(today.played.length, "account")}`}
+        />
         <StatTile
           label="LP this week"
           value={overview.weeklyLp === null ? "—" : `${formatSigned(overview.weeklyLp)} LP`}
@@ -140,6 +173,7 @@ export default function InsightsPage() {
                 <TableHead>Account</TableHead>
                 <TableHead>Solo / Duo</TableHead>
                 <TableHead>Flex</TableHead>
+                <TableHead>Today</TableHead>
                 <TableHead>7 days</TableHead>
                 <TableHead>Decay</TableHead>
                 <TableHead className="text-right">Synced</TableHead>
@@ -148,6 +182,7 @@ export default function InsightsPage() {
             <TableBody>
               {ladder.map((account, i) => {
                 const delta = weeklyLp(account);
+                const day = todayById.get(account.id);
                 const spark = (account.rankHistory ?? []).slice(-24).map(snapshotLp).filter((v) => v >= 0);
                 return (
                   <TableRow key={account.id} className="cursor-pointer" onClick={() => open(account.id)} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && open(account.id)}>
@@ -176,6 +211,18 @@ export default function InsightsPage() {
                       <RankChip queue="Flex" tier={account.flexRankTier} division={account.flexRankDivision} lp={account.flexLeaguePoints} wins={account.flexWins} losses={account.flexLosses} hotStreak={account.flexHotStreak} size="sm" />
                     </TableCell>
                     <TableCell>
+                      {day ? (
+                        <div className="whitespace-nowrap leading-tight">
+                          <div className={cn("text-sm font-semibold tnum", day.lp > 0 ? "text-win" : day.lp < 0 ? "text-loss" : "")}>{formatSigned(day.lp)} LP</div>
+                          <div className="text-[11px] text-muted-foreground tnum">
+                            {day.wins}W {day.losses}L
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-sm text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
                       <div className="flex items-center gap-2">
                         <span className={cn("w-[68px] text-sm font-semibold tnum", delta === null ? "text-muted-foreground" : delta > 0 ? "text-win" : delta < 0 ? "text-loss" : "")}>
                           {delta === null ? "—" : `${formatSigned(delta)} LP`}
@@ -184,7 +231,7 @@ export default function InsightsPage() {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <DecayPill soloDays={account.soloDecayDays} flexDays={account.flexDecayDays} lastUpdated={account.decayLastUpdated} />
+                      <DecayPill account={account} />
                     </TableCell>
                     <TableCell className="text-right text-xs text-muted-foreground">{formatRelative(account.lastSyncedAt)}</TableCell>
                   </TableRow>
@@ -193,6 +240,36 @@ export default function InsightsPage() {
             </TableBody>
           </Table>
         </div>
+      </section>
+
+      {/* Milestones across the vault */}
+      <section className="surface p-4">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <MilestoneIcon className="h-4 w-4 text-brass" />
+          <h2 className="font-display text-sm font-semibold">Milestones</h2>
+          <span className="text-xs text-muted-foreground">Promotions, demotions and decay across the vault · last {MILESTONE_DAYS} days</span>
+        </div>
+        {feed.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No promotion, demotion or decay in the last {MILESTONE_DAYS} days. They are read from the rank recorded at every sync.</p>
+        ) : (
+          <ul className="grid gap-x-6 gap-y-2 lg:grid-cols-2">
+            {feed.slice(0, MILESTONE_LIMIT).map((m) => (
+              <li key={`${m.account.id}-${m.queue}-${m.t}-${m.kind}`}>
+                <button type="button" onClick={() => open(m.account.id)} className="flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-accent">
+                  <MilestoneBadge kind={m.kind} />
+                  <span className="min-w-0 flex-1 leading-tight">
+                    <span className="block truncate font-medium">{milestoneTitle(m)}</span>
+                    <span className="block truncate text-[11px] text-muted-foreground">
+                      {m.account.summonerName} · {RANKED_QUEUE_LABEL[m.queue]} · {milestoneDetail(m)}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{formatRelative(m.t)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {feed.length > MILESTONE_LIMIT && <p className="mt-2 px-2 text-xs text-muted-foreground">{feed.length - MILESTONE_LIMIT} older in the accounts' Rank history tabs.</p>}
       </section>
 
       <div className="grid gap-4 lg:grid-cols-2">

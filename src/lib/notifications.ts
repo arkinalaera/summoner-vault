@@ -1,5 +1,5 @@
 import type { Account } from "@/types/account";
-import { getDecayInfo } from "@/lib/decay";
+import { worstAccountDecay } from "@/lib/decay";
 
 const PREF_KEY = "sv_notify_decay";
 const STAMP_KEY = "sv_decay_notified";
@@ -46,16 +46,15 @@ export function notify(title: string, body: string, tag?: string): void {
   }
 }
 
-/** Accounts whose (estimated) solo or flex decay is at or below `days`. */
+/**
+ * Accounts whose solo or flex decay is at or below `days`. Readings too old to mean anything
+ * are skipped, so an account left untouched for months never raises a false alarm.
+ */
 export function accountsAtDecayRisk(accounts: Account[], days = DECAY_ALERT_DAYS): { account: Account; days: number }[] {
   const out: { account: Account; days: number }[] = [];
   for (const account of accounts) {
-    const solo = getDecayInfo(account.soloDecayDays, account.decayLastUpdated).days;
-    const flex = getDecayInfo(account.flexDecayDays, account.decayLastUpdated).days;
-    const candidates = [solo, flex].filter((d): d is number => d !== undefined && d >= 0);
-    if (candidates.length === 0) continue;
-    const min = Math.min(...candidates);
-    if (min <= days) out.push({ account, days: min });
+    const worst = worstAccountDecay(account);
+    if (worst !== null && worst <= days) out.push({ account, days: worst });
   }
   return out.sort((a, b) => a.days - b.days);
 }

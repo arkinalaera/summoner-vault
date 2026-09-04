@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Copy,
   GripVertical,
+  Hourglass,
   KeyRound,
   LogIn,
   MoreHorizontal,
@@ -30,7 +31,7 @@ import { Sparkline } from "@/components/stats/Sparkline";
 import { useToast } from "@/hooks/use-toast";
 import { tierToken } from "@/lib/rank";
 import { lpDelta, snapshotLp } from "@/lib/rank-history";
-import { getDecayInfo } from "@/lib/decay";
+import { accountDecay } from "@/lib/decay";
 import { formatRelative, formatSigned } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -48,6 +49,9 @@ export interface AccountRowProps {
   onDelete: (account: Account) => void;
   onLogin: (account: Account) => void;
   onSync: (id: string) => void;
+  /** Re-reads decay from the League client; only offered for the signed-in account. */
+  onRefreshDecay?: () => void;
+  refreshingDecay?: boolean;
   draggable?: boolean;
   onDragStart?: (account: Account) => void;
   onDragEnter?: (account: Account) => void;
@@ -72,6 +76,8 @@ export const AccountRow = memo(function AccountRow({
   onDelete,
   onLogin,
   onSync,
+  onRefreshDecay,
+  refreshingDecay = false,
   draggable = false,
   onDragStart,
   onDragEnter,
@@ -88,8 +94,8 @@ export const AccountRow = memo(function AccountRow({
     return { values, delta };
   }, [account.rankHistory]);
 
-  const soloDecay = getDecayInfo(account.soloDecayDays, account.decayLastUpdated);
-  const flexDecay = getDecayInfo(account.flexDecayDays, account.decayLastUpdated);
+  const soloDecay = accountDecay(account, "solo");
+  const flexDecay = accountDecay(account, "flex");
 
   const loginInProgress = !!loginState && loginState.kind !== "error" && loginState.kind !== "success";
 
@@ -214,8 +220,8 @@ export const AccountRow = memo(function AccountRow({
           wins={account.wins}
           losses={account.losses}
           hotStreak={account.hotStreak}
-          decayDays={soloDecay.days}
-          decayEstimate={soloDecay.isEstimate}
+          decay={soloDecay}
+          decayUpdatedAt={account.decayLastUpdated}
           className="min-w-[186px] shrink-0"
         />
         <RankChip
@@ -226,8 +232,8 @@ export const AccountRow = memo(function AccountRow({
           wins={account.flexWins}
           losses={account.flexLosses}
           hotStreak={account.flexHotStreak}
-          decayDays={flexDecay.days}
-          decayEstimate={flexDecay.isEstimate}
+          decay={flexDecay}
+          decayUpdatedAt={account.decayLastUpdated}
           className="min-w-[186px] shrink-0"
         />
 
@@ -284,6 +290,12 @@ export const AccountRow = memo(function AccountRow({
                 <RefreshCw className={cn("h-4 w-4", syncing && "animate-spin")} />
                 Sync from Riot
               </DropdownMenuItem>
+              {onRefreshDecay && isActive && (
+                <DropdownMenuItem onClick={onRefreshDecay} disabled={refreshingDecay}>
+                  <Hourglass className={cn("h-4 w-4", refreshingDecay && "animate-spin")} />
+                  Refresh decay
+                </DropdownMenuItem>
+              )}
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => copy("Riot ID", account.summonerName)}>
                 <Copy className="h-4 w-4" />

@@ -1,24 +1,52 @@
-const https = require("https");
-const { exec } = require("child_process");
+/**
+ * Auto pick & ban in champion select.
+ * Decisions come from champion-select-logic.cjs (ordered lists per assigned role with a
+ * default list, and a ban list that never bans what an ally declared); the client's own
+ * pickable / bannable champion lists are consulted so a banned, taken or unowned champion
+ * falls through to the next one. Requests go through the shared LCU connection and the
+ * champ-select WebSocket event wakes the loop immediately (the 1 s poll stays as a safety
+ * net and only runs while the client reports the ChampSelect phase).
+ */
+const { chooseBan, choosePick, legacyFields, normalizeSettings } = require("./champion-select-logic.cjs");
 
-const LOCK_REFRESH_INTERVAL_MS = 5000;
-const POLL_INTERVAL_MS = 1000; // Check more frequently for champion select
+const POLL_INTERVAL_MS = 1000;
+const EVENT_DEBOUNCE_MS = 150;
+const SESSION_PATH = "/lol-champ-select/v1/session";
+const PICKABLE_PATH = "/lol-champ-select/v1/pickable-champion-ids";
+const BANNABLE_PATH = "/lol-champ-select/v1/bannable-champion-ids";
+
+function findAction(session, localCellId, type) {
+  for (const group of Array.isArray(session.actions) ? session.actions : []) {
+    for (const action of Array.isArray(group) ? group : []) {
+      if (action && action.actorCellId === localCellId && action.type === type && !action.completed && action.isInProgress) return action;
+    }
+  }
+  return null;
+}
+
+function actionChampion(session, actionId) {
+  for (const group of Array.isArray(session?.actions) ? session.actions : []) {
+    for (const action of Array.isArray(group) ? group : []) {
+      if (action && action.id === actionId) return Number(action.championId) || 0;
+    }
+  }
+  return 0;
+}
 
 class ChampionSelectService {
-  constructor(sendStatus) {
+  constructor(sendStatus, connection, { isInChampSelect = () => true, settleMs = 500 } = {}) {
     this.sendStatus = sendStatus;
-    this.leaguePath = "";
-    this.lockInfo = null;
+    this.connection = connection;
+    this.isInChampSelect = isInChampSelect;
+    this.settleMs = settleMs;
     this.interval = null;
-    this.agent = new https.Agent({ rejectUnauthorized: false });
+    this.unsubscribe = null;
+    this.eventTimer = null;
     this.lastErrorLoggedAt = 0;
+    this.ticking = false;
 
-    // Auto-pick/ban settings per account
-    this.autoPickBanEnabled = false;
-    this.championToPick = null; // Champion ID to pick
-    this.championToBan = null; // Champion ID to ban
+    this.settings = normalizeSettings(null);
 
-    // Track what we've already done in this session
     this.currentSessionId = null;
     this.hasBanned = false;
     this.hasPrePicked = false;
@@ -26,333 +54,200 @@ class ChampionSelectService {
     this.hasLocked = false;
   }
 
-  setLeaguePath(nextPath) {
-    this.leaguePath = nextPath || "";
-    this.lockInfo = null;
+  /** Kept for compatibility: credentials no longer depend on the configured path. */
+  setLeaguePath() {}
+
+  /** Accepts the lists (`picks` per role, `bans`) as well as the first version's single pick and ban. */
+  setAutoPickBanSettings(raw) {
+    this.settings = normalizeSettings(raw);
+    console.log("[ChampionSelectService]", "Settings updated:", { enabled: this.settings.enabled, picks: this.settings.picks, bans: this.settings.bans });
   }
 
-  setAutoPickBanSettings({ enabled, pickChampionId, banChampionId }) {
-    this.autoPickBanEnabled = !!enabled;
-    this.championToPick = pickChampionId || null;
-    this.championToBan = banChampionId || null;
-    console.log("[ChampionSelectService]", "Settings updated:", {
-      enabled: this.autoPickBanEnabled,
-      pick: this.championToPick,
-      ban: this.championToBan,
-    });
-  }
-
+  /** The lists, plus the first version's fields for older callers. */
   getAutoPickBanSettings() {
-    return {
-      enabled: this.autoPickBanEnabled,
-      pickChampionId: this.championToPick,
-      banChampionId: this.championToBan,
-    };
+    const picks = {};
+    for (const key of Object.keys(this.settings.picks)) picks[key] = [...this.settings.picks[key]];
+    return { enabled: this.settings.enabled, picks, bans: [...this.settings.bans], ...legacyFields(this.settings) };
+  }
+
+  get autoPickBanEnabled() {
+    return this.settings.enabled;
   }
 
   start() {
     if (this.interval) return;
     this.interval = setInterval(() => {
-      this.tick().catch((error) => {
-        this.logError("tick failure", error);
-      });
+      if (!this.isInChampSelect()) return;
+      this.tick().catch((error) => this.logError("tick failure", error));
     }, POLL_INTERVAL_MS);
+    this.interval.unref?.();
+    this.unsubscribe = this.connection.subscribe(SESSION_PATH, ({ eventType }) => {
+      if (eventType === "Delete") {
+        this.resetSessionState();
+        return;
+      }
+      if (this.eventTimer) return;
+      this.eventTimer = setTimeout(() => {
+        this.eventTimer = null;
+        this.tick().catch((error) => this.logError("event tick failure", error));
+      }, EVENT_DEBOUNCE_MS);
+    });
   }
 
   stop() {
-    if (this.interval) {
-      clearInterval(this.interval);
-      this.interval = null;
-    }
+    if (this.interval) clearInterval(this.interval);
+    this.interval = null;
+    if (this.unsubscribe) this.unsubscribe();
+    this.unsubscribe = null;
+    if (this.eventTimer) clearTimeout(this.eventTimer);
+    this.eventTimer = null;
+  }
+
+  request(options) {
+    return this.connection.request(options);
+  }
+
+  /** The client's list of champion ids, null when it does not answer (older clients). */
+  async championIds(path) {
+    const raw = await this.connection.requestOrNull({ path });
+    return Array.isArray(raw) ? raw.map(Number).filter((id) => id > 0) : null;
   }
 
   async tick() {
-    if (!this.leaguePath || !this.autoPickBanEnabled) {
-      return;
-    }
-
-    const lockInfo = await this.ensureLockInfo();
-    if (!lockInfo) {
-      return;
-    }
-
+    if (!this.settings.enabled || !this.connection.isConnected() || this.connection.restricted || this.ticking) return;
+    this.ticking = true;
     try {
-      const session = await this.requestLcU(lockInfo, {
-        method: "GET",
-        path: "/lol-champ-select/v1/session",
-      });
-
+      const session = await this.connection.requestOrNull({ path: SESSION_PATH });
       if (!session) {
-        // Not in champion select, reset state
         this.resetSessionState();
         return;
       }
 
       // New session detected
       if (session.timer?.adjustedTimeLeftInPhase && this.currentSessionId !== session.timer.internalNowInEpochMs) {
-        const sessionChanged = this.currentSessionId !== session.timer.internalNowInEpochMs;
         this.currentSessionId = session.timer.internalNowInEpochMs;
-
-        if (sessionChanged) {
-          console.log("[ChampionSelectService]", "New champion select session detected");
-          this.hasBanned = false;
-          this.hasPrePicked = false;
-          this.hasPicked = false;
-          this.hasLocked = false;
-        }
+        console.log("[ChampionSelectService]", "New champion select session detected");
+        this.hasBanned = false;
+        this.hasPrePicked = false;
+        this.hasPicked = false;
+        this.hasLocked = false;
       }
 
-      // Find local player's cell
       const localPlayerCellId = session.localPlayerCellId;
       const myTeam = session.myTeam || [];
       const localCell = myTeam.find((cell) => cell.cellId === localPlayerCellId);
+      if (!localCell) return;
 
-      if (!localCell) {
-        console.log("[ChampionSelectService]", "Local player cell not found");
-        return;
-      }
-
-      // Get current phase
       const currentPhase = session.timer?.phase;
-      console.log("[ChampionSelectService]", "Current phase:", currentPhase, "Cell:", localCell);
 
-      // Handle BAN phase
-      if (currentPhase === "BAN_PICK" && this.championToBan && !this.hasBanned) {
-        // Check if it's our turn to ban
-        const actions = session.actions || [];
-        for (const actionGroup of actions) {
-          for (const action of actionGroup) {
-            if (
-              action.actorCellId === localPlayerCellId &&
-              action.type === "ban" &&
-              !action.completed &&
-              action.isInProgress
-            ) {
-              await this.performBan(lockInfo, action.id, this.championToBan);
-              this.hasBanned = true;
-              break;
-            }
+      // BAN phase
+      if (currentPhase === "BAN_PICK" && this.settings.bans.length > 0 && !this.hasBanned) {
+        const action = findAction(session, localPlayerCellId, "ban");
+        if (action) {
+          const bannable = await this.championIds(BANNABLE_PATH);
+          const championId = chooseBan({ session, settings: this.settings, bannable });
+          if (championId) {
+            await this.performBan(action.id, championId);
+            this.hasBanned = true;
           }
         }
       }
 
-      // Handle PICK phase - Pre-pick first
-      if (currentPhase === "PLANNING" || currentPhase === "BAN_PICK") {
-        if (this.championToPick && !this.hasPrePicked) {
-          await this.performPrePick(lockInfo, localPlayerCellId, this.championToPick);
+      // Pre-pick (planning): declare the intended champion to the team
+      if ((currentPhase === "PLANNING" || currentPhase === "BAN_PICK") && !this.hasPrePicked) {
+        const championId = choosePick({ session, settings: this.settings, pickable: await this.championIds(PICKABLE_PATH) });
+        if (championId) {
+          await this.performPrePick(championId);
           this.hasPrePicked = true;
         }
       }
 
-      // Handle PICK phase - Actual pick and lock
-      if (currentPhase === "BAN_PICK" && this.championToPick && !this.hasLocked) {
-        // Check if it's our turn to pick
-        const actions = session.actions || [];
-        for (const actionGroup of actions) {
-          for (const action of actionGroup) {
-            if (
-              action.actorCellId === localPlayerCellId &&
-              action.type === "pick" &&
-              !action.completed &&
-              action.isInProgress
-            ) {
-              console.log("[ChampionSelectService]", "Pick action found:", {
-                actionId: action.id,
-                championId: action.championId,
-                wantedChampion: this.championToPick,
-                isInProgress: action.isInProgress,
-              });
-
-              // Check if champion is already selected on this action
-              const championAlreadySelected = action.championId === this.championToPick;
-
-              if (!championAlreadySelected) {
-                // Select the champion first
-                const selectSuccess = await this.selectChampion(lockInfo, action.id, this.championToPick);
-                if (!selectSuccess) {
-                  console.log("[ChampionSelectService]", "Failed to select champion, will retry next tick");
-                  break;
-                }
-                this.hasPicked = true;
-
-                // Wait a bit longer after selecting before locking
-                await this.sleep(500);
-              }
-
-              // Re-fetch the session to verify the champion is now selected
-              const updatedSession = await this.requestLcU(lockInfo, {
-                method: "GET",
-                path: "/lol-champ-select/v1/session",
-              });
-
-              // Find our action again and verify champion is selected
-              let currentChampionId = 0;
-              for (const ag of updatedSession.actions || []) {
-                for (const a of ag) {
-                  if (a.id === action.id) {
-                    currentChampionId = a.championId;
-                    break;
-                  }
-                }
-              }
-
-              console.log("[ChampionSelectService]", "Current champion on action:", currentChampionId);
-
-              if (currentChampionId !== this.championToPick) {
-                console.log("[ChampionSelectService]", "Champion not yet selected on action, waiting...");
-                break;
-              }
-
-              // Now lock it in
-              const lockSuccess = await this.lockInChampion(lockInfo, action.id, this.championToPick);
-              if (lockSuccess) {
-                this.hasLocked = true;
-              }
-              break;
-            }
+      // Pick and lock
+      if (currentPhase === "BAN_PICK" && !this.hasLocked) {
+        const action = findAction(session, localPlayerCellId, "pick");
+        if (action) {
+          const championId = choosePick({ session, settings: this.settings, pickable: await this.championIds(PICKABLE_PATH) });
+          if (!championId) return;
+          if (Number(action.championId) !== championId) {
+            const selected = await this.selectChampion(action.id, championId);
+            if (!selected) return;
+            this.hasPicked = true;
+            await this.sleep(this.settleMs);
           }
+          // Lock only what the client confirms it applied
+          const updated = await this.connection.requestOrNull({ path: SESSION_PATH });
+          if (actionChampion(updated, action.id) !== championId) return;
+          const locked = await this.lockInChampion(action.id, championId);
+          if (locked) this.hasLocked = true;
         }
       }
     } catch (error) {
-      if (error && error.statusCode === 401) {
-        this.lockInfo = null;
-      }
-      if (error && error.statusCode === 404) {
-        // Not in champion select
+      if (error && error.status === 404) {
         this.resetSessionState();
         return;
       }
-      if (error && error.body) {
-        console.warn("[ChampionSelectService]", "LCU error body", error.body);
-      }
+      if (error && error.body) console.warn("[ChampionSelectService]", "LCU error body", error.body);
       this.logError("champion-select polling failed", error);
+    } finally {
+      this.ticking = false;
     }
   }
 
-  async performBan(lockInfo, actionId, championId) {
+  async performBan(actionId, championId) {
     try {
-      await this.requestLcU(lockInfo, {
-        method: "PATCH",
-        path: `/lol-champ-select/v1/session/actions/${actionId}`,
-        body: {
-          championId: championId,
-        },
-      });
-
-      // Complete the ban
-      await this.requestLcU(lockInfo, {
-        method: "POST",
-        path: `/lol-champ-select/v1/session/actions/${actionId}/complete`,
-      });
-
+      await this.request({ method: "PATCH", path: `${SESSION_PATH}/actions/${actionId}`, body: { championId } });
+      await this.request({ method: "POST", path: `${SESSION_PATH}/actions/${actionId}/complete` });
       console.log("[ChampionSelectService]", `Champion ${championId} banned automatically`);
-      this.sendStatus({
-        step: "champion-select",
-        kind: "success",
-        message: "Champion banned automatically.",
-        timestamp: Date.now(),
-      });
+      this.sendStatus({ step: "champion-select", kind: "success", message: "Champion banned automatically.", timestamp: Date.now() });
     } catch (error) {
-      console.error("[ChampionSelectService]", "Failed to ban champion:", error);
-      this.sendStatus({
-        step: "champion-select",
-        kind: "error",
-        message: "Automatic ban failed.",
-        timestamp: Date.now(),
-      });
+      console.error("[ChampionSelectService]", "Failed to ban champion:", error?.message || error);
+      this.sendStatus({ step: "champion-select", kind: "error", message: "Automatic ban failed.", timestamp: Date.now() });
     }
   }
 
-  async performPrePick(lockInfo, cellId, championId) {
+  async performPrePick(championId) {
     try {
-      await this.requestLcU(lockInfo, {
-        method: "PATCH",
-        path: `/lol-champ-select/v1/session/my-selection`,
-        body: {
-          championId: championId,
-        },
-      });
-
+      await this.request({ method: "PATCH", path: `${SESSION_PATH}/my-selection`, body: { championId } });
       console.log("[ChampionSelectService]", `Champion ${championId} pre-picked`);
     } catch (error) {
-      console.error("[ChampionSelectService]", "Failed to pre-pick champion:", error);
+      console.error("[ChampionSelectService]", "Failed to pre-pick champion:", error?.message || error);
     }
   }
 
-  async selectChampion(lockInfo, actionId, championId) {
+  async selectChampion(actionId, championId) {
     try {
-      await this.requestLcU(lockInfo, {
-        method: "PATCH",
-        path: `/lol-champ-select/v1/session/actions/${actionId}`,
-        body: {
-          championId: championId,
-        },
-      });
+      await this.request({ method: "PATCH", path: `${SESSION_PATH}/actions/${actionId}`, body: { championId } });
       console.log("[ChampionSelectService]", `Champion ${championId} selected`);
       return true;
     } catch (error) {
-      console.error("[ChampionSelectService]", "Failed to select champion:", error);
-      if (error && error.body) {
-        console.error("[ChampionSelectService]", "Error body:", JSON.stringify(error.body));
-      }
+      console.error("[ChampionSelectService]", "Failed to select champion:", error?.message || error);
       return false;
     }
   }
 
-  async lockInChampion(lockInfo, actionId, championId) {
+  async lockInChampion(actionId, championId) {
     try {
-      // First, make sure the champion is selected on this action with a PATCH
-      await this.requestLcU(lockInfo, {
-        method: "PATCH",
-        path: `/lol-champ-select/v1/session/actions/${actionId}`,
-        body: {
-          championId: championId,
-          completed: true,
-        },
-      });
-
-      console.log("[ChampionSelectService]", `Champion ${championId} locked in successfully via PATCH`);
-      this.sendStatus({
-        step: "champion-select",
-        kind: "success",
-        message: "Champion picked and locked in automatically.",
-        timestamp: Date.now(),
-      });
+      await this.request({ method: "PATCH", path: `${SESSION_PATH}/actions/${actionId}`, body: { championId, completed: true } });
+      console.log("[ChampionSelectService]", `Champion ${championId} locked in via PATCH`);
+      this.sendStatus({ step: "champion-select", kind: "success", message: "Champion picked and locked in automatically.", timestamp: Date.now() });
       return true;
     } catch (error) {
-      console.error("[ChampionSelectService]", "Failed to lock in champion via PATCH:", error);
-      if (error && error.body) {
-        console.error("[ChampionSelectService]", "Lock error body:", JSON.stringify(error.body));
-      }
-
-      // Fallback: try the POST /complete endpoint
+      console.error("[ChampionSelectService]", "Failed to lock in via PATCH:", error?.message || error);
       try {
-        console.log("[ChampionSelectService]", "Trying fallback POST /complete endpoint...");
-        await this.requestLcU(lockInfo, {
-          method: "POST",
-          path: `/lol-champ-select/v1/session/actions/${actionId}/complete`,
-        });
-
-        console.log("[ChampionSelectService]", `Champion locked in successfully via POST /complete`);
-        this.sendStatus({
-          step: "champion-select",
-          kind: "success",
-          message: "Champion picked and locked in automatically.",
-          timestamp: Date.now(),
-        });
+        await this.request({ method: "POST", path: `${SESSION_PATH}/actions/${actionId}/complete` });
+        console.log("[ChampionSelectService]", "Champion locked in via POST /complete");
+        this.sendStatus({ step: "champion-select", kind: "success", message: "Champion picked and locked in automatically.", timestamp: Date.now() });
         return true;
       } catch (fallbackError) {
-        console.error("[ChampionSelectService]", "Fallback also failed:", fallbackError);
-        if (fallbackError && fallbackError.body) {
-          console.error("[ChampionSelectService]", "Fallback error body:", JSON.stringify(fallbackError.body));
-        }
+        console.error("[ChampionSelectService]", "Fallback also failed:", fallbackError?.message || fallbackError);
         return false;
       }
     }
   }
 
   sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
+    if (!ms) return Promise.resolve();
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   resetSessionState() {
@@ -366,120 +261,6 @@ class ChampionSelectService {
     }
   }
 
-  async ensureLockInfo() {
-    const now = Date.now();
-    if (
-      this.lockInfo &&
-      now - this.lockInfo.loadedAt < LOCK_REFRESH_INTERVAL_MS
-    ) {
-      return this.lockInfo;
-    }
-
-    const fromProcess = await this.readLockInfoFromProcess();
-    if (fromProcess) {
-      this.lockInfo = fromProcess;
-      return this.lockInfo;
-    }
-
-    this.lockInfo = null;
-    return null;
-  }
-
-  async readLockInfoFromProcess() {
-    return new Promise((resolve) => {
-      exec(
-        "wmic PROCESS WHERE name='LeagueClientUx.exe' GET commandline",
-        { windowsHide: true },
-        (error, stdout = "") => {
-          if (error || !stdout) {
-            return resolve(null);
-          }
-
-          const portMatch = stdout.match(/--app-port=(\d+)/);
-          const tokenMatch = stdout.match(/--remoting-auth-token=([\w-]+)/);
-
-          if (!portMatch || !tokenMatch) {
-            return resolve(null);
-          }
-
-          const port = Number(portMatch[1]);
-          const password = tokenMatch[1].replace(/["']/g, "");
-
-          resolve({
-            name: "process",
-            pid: 0,
-            port,
-            password,
-            protocol: "https",
-            loadedAt: Date.now(),
-          });
-        }
-      );
-    });
-  }
-
-  async requestLcU(lockInfo, options) {
-    const body = options.body ? JSON.stringify(options.body) : undefined;
-    const headers = {
-      Authorization: `Basic ${Buffer.from(`riot:${lockInfo.password}`).toString(
-        "base64"
-      )}`,
-    };
-    if (body) {
-      headers["Content-Type"] = "application/json";
-      headers["Content-Length"] = Buffer.byteLength(body);
-    }
-
-    const requestOptions = {
-      hostname: "127.0.0.1",
-      port: lockInfo.port,
-      path: options.path,
-      method: options.method,
-      agent: this.agent,
-      headers,
-    };
-
-    return new Promise((resolve, reject) => {
-      const req = https.request(requestOptions, (res) => {
-        let data = "";
-        res.on("data", (chunk) => {
-          data += chunk;
-        });
-
-        res.on("end", () => {
-          if (res.statusCode && res.statusCode >= 400) {
-            const err = new Error(
-              `LCU request failed (${res.statusCode}) on ${options.method} ${options.path}`
-            );
-            err.statusCode = res.statusCode;
-            try {
-              const parsed = JSON.parse(data);
-              err.body = parsed;
-            } catch {
-              err.body = data;
-            }
-            return reject(err);
-          }
-          if (!data) {
-            return resolve(undefined);
-          }
-          try {
-            resolve(JSON.parse(data));
-          } catch (error) {
-            resolve(data);
-          }
-        });
-      });
-
-      req.on("error", reject);
-
-      if (body) {
-        req.write(body);
-      }
-      req.end();
-    });
-  }
-
   logError(context, error) {
     const now = Date.now();
     if (now - this.lastErrorLoggedAt > 5000) {
@@ -489,6 +270,4 @@ class ChampionSelectService {
   }
 }
 
-module.exports = {
-  ChampionSelectService,
-};
+module.exports = { ChampionSelectService };

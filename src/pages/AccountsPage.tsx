@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import type { Account } from "@/types/account";
 import { ArrowUpDown, FolderOpen, Hourglass, KeyRound, Plus, RefreshCw, Search, Trophy, Vault, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -25,21 +25,24 @@ import { OnboardingGuide } from "@/components/common/OnboardingGuide";
 import { StatTile } from "@/components/stats/StatTile";
 import { AccountRow } from "@/components/account/AccountRow";
 import { AccountDetails } from "@/components/account/AccountDetails";
-import { AccountDialog } from "@/components/account/AccountDialog";
+import { AccountDialog, type AccountPrefill } from "@/components/account/AccountDialog";
 import { useAccounts } from "@/state/accounts-context";
 import { useClient } from "@/state/client-context";
+import { useLcu } from "@/state/lcu-context";
+import { canUseLcuFor, findVaultAccount } from "@/lib/lcu";
+import { getProfileIconUrl } from "@/lib/ddragon";
 import { useLocalStorage } from "@/hooks/use-local-storage";
 import { MOD_LABEL, useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts";
 import { useToast } from "@/hooks/use-toast";
 import { EMPTY_FILTERS, SORT_OPTIONS, collectTags, filterAccounts, hasActiveFilters, sortAccounts, type AccountFilters, type SortKey } from "@/lib/account-sort";
 import { vaultOverview } from "@/lib/overview";
+import { vaultToday } from "@/lib/progress";
 import { formatRank, tierToken } from "@/lib/rank";
 import { formatPercent, formatSigned, pluralize } from "@/lib/format";
-import { reloadApiKey } from "@/lib/riot-api";
+import { describeRiotError, reloadApiKey, RiotApiError, validateApiKey } from "@/lib/riot-api";
 import { RANK_TIERS, REGIONS } from "@/constants/game";
 import { cn } from "@/lib/utils";
 
-const WELCOME_KEY = "sv_welcome_dismissed";
 const ONBOARDING_KEY = "onboarding-completed";
 
 const tierText: Record<string, string> = {
@@ -73,19 +76,26 @@ export default function AccountsPage() {
     syncAll,
     loadStats,
     loginAccount,
+    refreshConnectedDecay,
+    refreshingDecay,
   } = useAccounts();
   const client = useClient();
+  const lcu = useLcu();
   const { toast } = useToast();
   const location = useLocation();
+  const navigate = useNavigate();
 
   const [filters, setFilters] = useState<AccountFilters>(EMPTY_FILTERS);
   const [sort, setSort] = useLocalStorage<SortKey>("sv_sort", "custom");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Account | undefined>();
+  const [prefill, setPrefill] = useState<AccountPrefill | undefined>();
   const [toDelete, setToDelete] = useState<Account | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
+  // Session-scoped: the key prompt comes back on the next launch until a key exists.
+  const [welcomeDismissed, setWelcomeDismissed] = useState(false);
   const [welcomeKey, setWelcomeKey] = useState("");
   const [savingKey, setSavingKey] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
@@ -95,9 +105,11 @@ export default function AccountsPage() {
   const tags = useMemo(() => collectTags(accounts), [accounts]);
   const visible = useMemo(() => sortAccounts(filterAccounts(accounts, filters), sort), [accounts, filters, sort]);
   const overview = useMemo(() => vaultOverview(accounts), [accounts]);
+  const today = useMemo(() => vaultToday(accounts), [accounts]);
   const filtersActive = hasActiveFilters(filters);
   const canDrag = sort === "custom" && !filtersActive;
-  const apiKeyProblem = accounts.some((a) => /API key/i.test(a.lastSyncError ?? ""));
+  // Only a stored key can be "rejected" — with no key at all the banner above says so instead.
+  const apiKeyProblem = client.hasApiKey !== false && accounts.some((a) => /API key/i.test(a.lastSyncError ?? ""));
   const attention = overview.decayAlerts.length + overview.syncErrors;
 
   const loginDisabledReason = !client.isDesktop
@@ -108,31 +120,30 @@ export default function AccountsPage() {
         ? "Set the Riot client path in Settings first"
         : undefined;
 
-  const isActiveAccount = useCallback(
-    (account: Account) => {
-      const s = client.status;
-      if (!s.loggedIn) return false;
-      if (s.puuid && account.puuid) return s.puuid === account.puuid;
-      return !!s.gameName && account.summonerName.toLowerCase() === `${s.gameName}#${s.tagLine ?? ""}`.toLowerCase();
-    },
-    [client.status],
-  );
+  // The signed-in account, matched the same way everywhere (the client's PUUID is not the Riot API's)
+  const activeAccountId = useMemo(() => {
+    const s = client.status;
+    if (!s.loggedIn) return null;
+    const name = s.gameName ? `${s.gameName}#${s.tagLine ?? ""}` : s.summonerName;
+    return findVaultAccount(accounts, { puuid: s.puuid, name })?.id ?? null;
+  }, [accounts, client.status]);
+  const isActiveAccount = useCallback((account: Account) => account.id === activeAccountId, [activeAccountId]);
 
   // ---- first launch flows -------------------------------------------------
   useEffect(() => {
-    if (client.hasApiKey === false && !localStorage.getItem(WELCOME_KEY)) {
+    if (client.hasApiKey === false && !welcomeDismissed) {
       setWelcomeOpen(true);
     }
-  }, [client.hasApiKey]);
+  }, [client.hasApiKey, welcomeDismissed]);
 
   useEffect(() => {
     if (!loaded || welcomeOpen || client.hasApiKey === null) return;
-    const needsWelcome = client.hasApiKey === false && !localStorage.getItem(WELCOME_KEY);
+    const needsWelcome = client.hasApiKey === false && !welcomeDismissed;
     if (!needsWelcome && !localStorage.getItem(ONBOARDING_KEY)) {
       // The tour runs once, after the welcome step (or right away when a key already exists)
       setShowOnboarding(true);
     }
-  }, [loaded, welcomeOpen, client.hasApiKey]);
+  }, [loaded, welcomeOpen, welcomeDismissed, client.hasApiKey]);
 
   // Expand an account requested by another page (Insights ladder)
   useEffect(() => {
@@ -142,6 +153,21 @@ export default function AccountsPage() {
     void loadStats(id);
     requestAnimationFrame(() => document.getElementById(`account-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }, [location.state, loaded, loadStats]);
+
+  // "Add to vault" from the sidebar: open the dialog pre-filled with the signed-in account
+  useEffect(() => {
+    const state = location.state as { addFromClient?: boolean } | null;
+    if (!state?.addFromClient) return;
+    const summoner = lcu.status.summoner;
+    setEditing(undefined);
+    setPrefill(
+      summoner
+        ? { summonerName: summoner.riotId, region: lcu.status.region ?? undefined, puuid: summoner.puuid, iconUrl: getProfileIconUrl(summoner.profileIconId), level: summoner.summonerLevel }
+        : undefined,
+    );
+    setDialogOpen(true);
+    navigate(location.pathname, { replace: true, state: null });
+  }, [location.state, location.pathname, navigate, lcu.status.summoner, lcu.status.region]);
 
   // ---- handlers ----------------------------------------------------------
   const toggleExpanded = useCallback(
@@ -161,6 +187,7 @@ export default function AccountsPage() {
 
   const openAdd = useCallback(() => {
     setEditing(undefined);
+    setPrefill(undefined);
     setDialogOpen(true);
   }, []);
 
@@ -214,7 +241,7 @@ export default function AccountsPage() {
   useKeyboardShortcuts(shortcuts);
 
   const dismissWelcome = () => {
-    localStorage.setItem(WELCOME_KEY, "true");
+    setWelcomeDismissed(true);
     setWelcomeOpen(false);
     if (!localStorage.getItem(ONBOARDING_KEY)) setShowOnboarding(true);
   };
@@ -222,16 +249,23 @@ export default function AccountsPage() {
   const saveWelcomeKey = async () => {
     const api = window.api;
     if (!api?.setRiotApiKey) return;
+    const next = welcomeKey.trim();
     setSavingKey(true);
     try {
-      await api.setRiotApiKey(welcomeKey.trim());
+      // Refuse a key Riot does not accept, so the player fixes it now and not at the first sync.
+      await validateApiKey(next);
+      await api.setRiotApiKey(next);
       await reloadApiKey();
       await client.refreshApiKeyPresence();
-      toast({ title: "API key saved", description: "Your own key is now used for every Riot API request." });
+      toast({ title: "API key saved", description: "Riot accepted it — your key is now used for every request." });
       dismissWelcome();
       void syncAll({ force: true });
     } catch (error) {
-      toast({ title: "API key not saved", description: error instanceof Error ? error.message : "Unknown error.", variant: "destructive" });
+      const problem =
+        error instanceof RiotApiError
+          ? describeRiotError(error)
+          : { title: "API key not saved", description: error instanceof Error ? error.message : "Unknown error." };
+      toast({ title: problem.title, description: problem.description, variant: "destructive" });
     } finally {
       setSavingKey(false);
     }
@@ -309,6 +343,15 @@ export default function AccountsPage() {
           </Button>
         </div>
       )}
+      {client.hasApiKey === false && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm">
+          <KeyRound className="h-4 w-4 shrink-0 text-warning" />
+          <span className="flex-1">Summoner Vault ships no Riot API key — add yours to sync ranks and match history.</span>
+          <Button size="sm" variant="secondary" onClick={() => setWelcomeOpen(true)}>
+            Add my key
+          </Button>
+        </div>
+      )}
       {apiKeyProblem && (
         <ErrorState title="Riot API key rejected" description="Syncs are failing because the key expired or is invalid. Development keys expire every 24 hours." settingsLink onRetry={() => void syncAll({ force: true })} retrying={isSyncingAll} />
       )}
@@ -327,7 +370,7 @@ export default function AccountsPage() {
             label="LP this week"
             value={overview.weeklyLp === null ? "—" : `${formatSigned(overview.weeklyLp)} LP`}
             tone={overview.weeklyLp === null ? "default" : overview.weeklyLp > 0 ? "win" : overview.weeklyLp < 0 ? "loss" : "default"}
-            hint={overview.weeklyLp === null ? "Builds up as accounts sync" : `across ${pluralize(overview.weeklyLpAccounts, "tracked account")}`}
+            hint={overview.weeklyLp === null ? "Builds up as accounts sync" : `across ${pluralize(overview.weeklyLpAccounts, "tracked account")}${today.games > 0 ? ` · ${formatSigned(today.lp)} LP today` : ""}`}
           />
           <StatTile label="Solo winrate" value={formatPercent(overview.avgWinrate)} hint={`${pluralize(overview.rankedGames, "ranked game")} this season`} />
           <StatTile
@@ -478,6 +521,8 @@ export default function AccountsPage() {
                   onDelete={handleDeleteRequest}
                   onLogin={handleLogin}
                   onSync={handleSync}
+                  onRefreshDecay={() => void refreshConnectedDecay()}
+                  refreshingDecay={refreshingDecay}
                   draggable={canDrag}
                   onDragStart={handleDragStart}
                   onDragEnter={handleDragEnter}
@@ -488,6 +533,7 @@ export default function AccountsPage() {
                       account={account}
                       state={statsById[account.id] ?? { status: "idle" }}
                       onRefresh={() => void loadStats(account.id, { force: true })}
+                      onLoadFromClient={lcu.isConnected && lcu.status.loggedIn && canUseLcuFor(account, lcu.status.region) ? () => void loadStats(account.id, { force: true, source: "lcu" }) : undefined}
                       onSaveNotes={(notes, tagList) => saveNotes(account, notes, tagList)}
                     />
                   )}
@@ -500,7 +546,7 @@ export default function AccountsPage() {
       )}
 
       {/* Dialogs */}
-      <AccountDialog open={dialogOpen} onOpenChange={setDialogOpen} account={editing} onSave={handleSave} existingTags={tags} />
+      <AccountDialog open={dialogOpen} onOpenChange={setDialogOpen} account={editing} onSave={handleSave} existingTags={tags} prefill={prefill} />
 
       <AlertDialog open={!!toDelete} onOpenChange={(open) => !open && setToDelete(null)}>
         <AlertDialogContent>
@@ -524,7 +570,7 @@ export default function AccountsPage() {
           <DialogHeader>
             <DialogTitle className="font-display">Welcome to Summoner Vault</DialogTitle>
             <DialogDescription>
-              Ranks and match history come from the Riot Games API. A shared default key is built in, but it is rate limited and expires often — your own key keeps syncs reliable.
+              Ranks and match history come from the Riot Games API, and Summoner Vault ships no key of its own — a shared one would be rate limited across every player and expire daily. Add yours to sync accounts; one-click login and the League client features work without it.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -553,10 +599,10 @@ export default function AccountsPage() {
           </div>
           <DialogFooter className="gap-2">
             <Button variant="ghost" onClick={dismissWelcome} disabled={savingKey}>
-              Use the default key for now
+              Later
             </Button>
             <Button onClick={saveWelcomeKey} disabled={savingKey || welcomeKey.trim().length < 10}>
-              {savingKey ? "Saving…" : "Save key"}
+              {savingKey ? "Checking…" : "Save key"}
             </Button>
           </DialogFooter>
         </DialogContent>

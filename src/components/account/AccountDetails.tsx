@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type { Account } from "@/types/account";
 import type { StatsState } from "@/state/accounts-context";
-import { Crown, Flame, Loader2, RefreshCw, Snowflake, Star, StickyNote, Users } from "lucide-react";
+import { Crown, Flame, Loader2, MonitorCog, RefreshCw, Snowflake, Star, StickyNote, Users } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,9 @@ import { MatchList } from "@/components/stats/MatchList";
 import { RecordsGrid } from "@/components/stats/RecordsGrid";
 import { RoleBars } from "@/components/stats/RoleBars";
 import { TagBadge } from "@/components/account/TagBadge";
+import { MilestoneList, ProgressTiles } from "@/components/stats/RankProgress";
+import { attributeLp, climbProjection, lpEconomics, milestones, type CurrentRank, type LpAttribution } from "@/lib/progress";
+import { winrate } from "@/lib/rank";
 import {
   championBreakdown,
   currentStreak,
@@ -29,7 +32,7 @@ import {
   summarize,
   type QueueScope,
 } from "@/lib/stats";
-import { formatCompact, formatPercent, formatRelative } from "@/lib/format";
+import { formatCompact, formatPercent, formatRelative, formatSigned, pluralize } from "@/lib/format";
 import { useLocalStorage } from "@/hooks/use-local-storage";
 import { cn } from "@/lib/utils";
 
@@ -37,6 +40,8 @@ interface AccountDetailsProps {
   account: Account;
   state: StatsState;
   onRefresh: () => void;
+  /** Load recent games from the League client (custom games included); undefined when unavailable */
+  onLoadFromClient?: () => void;
   onSaveNotes: (notes: string, tags: string[]) => Promise<void>;
 }
 
@@ -66,7 +71,7 @@ function LoadingBlock({ progress }: { progress?: { done: number; total: number }
   );
 }
 
-export function AccountDetails({ account, state, onRefresh, onSaveNotes }: AccountDetailsProps) {
+export function AccountDetails({ account, state, onRefresh, onLoadFromClient, onSaveNotes }: AccountDetailsProps) {
   const [scope, setScope] = useLocalStorage<QueueScope>("sv_stats_scope", "all");
   const [queue, setQueue] = useState<"Solo" | "Flex">("Solo");
   const [tab, setTab] = useState("overview");
@@ -87,6 +92,46 @@ export function AccountDetails({ account, state, onRefresh, onSaveNotes }: Accou
       duos: frequentTeammates(matches, 2),
     };
   }, [data, matches]);
+
+  // LP moved by each ranked game, read from the rank snapshots taken around it
+  const lpByMatch = useMemo(() => {
+    const map = new Map<string, LpAttribution>();
+    if (!data) return map;
+    for (const [id, a] of attributeLp(account.rankHistory, data.matches, "solo")) map.set(id, a);
+    for (const [id, a] of attributeLp(account.flexRankHistory, data.matches, "flex")) map.set(id, a);
+    return map;
+  }, [data, account.rankHistory, account.flexRankHistory]);
+
+  const rangeLp = useMemo(() => {
+    const inRange = new Set(matches.map((m) => m.matchId));
+    return lpEconomics([...lpByMatch.values()].filter((a) => inRange.has(a.matchId)));
+  }, [lpByMatch, matches]);
+
+  const queueKey = queue === "Solo" ? "solo" : "flex";
+  const history = queue === "Solo" ? account.rankHistory : account.flexRankHistory;
+  const progress = useMemo(() => {
+    const eco = lpEconomics([...lpByMatch.values()].filter((a) => a.queue === queueKey));
+    const rank: CurrentRank =
+      queueKey === "solo"
+        ? { tier: account.rankTier, division: account.rankDivision, lp: account.leaguePoints ?? 0 }
+        : { tier: account.flexRankTier ?? "Unranked", division: account.flexRankDivision, lp: account.flexLeaguePoints ?? 0 };
+    const wr = queueKey === "solo" ? winrate(account.wins, account.losses) : winrate(account.flexWins, account.flexLosses);
+    return { eco, rank, winrate: wr, projection: climbProjection(rank, eco, wr), milestones: milestones(history, queueKey) };
+  }, [
+    lpByMatch,
+    queueKey,
+    history,
+    account.rankTier,
+    account.rankDivision,
+    account.leaguePoints,
+    account.wins,
+    account.losses,
+    account.flexRankTier,
+    account.flexRankDivision,
+    account.flexLeaguePoints,
+    account.flexWins,
+    account.flexLosses,
+  ]);
 
   const refreshing = state.status === "refreshing";
   const isLoading = state.status === "loading" && !data;
@@ -127,13 +172,27 @@ export function AccountDetails({ account, state, onRefresh, onSaveNotes }: Accou
             {data && tab !== "history" && tab !== "notes" && (
               <>
                 <span className="hidden sm:inline">
-                  {data.partial ? "Partial · " : ""}Updated {formatRelative(data.fetchedAt)}
+                  {data.partial ? "Partial · " : ""}
+                  {state.source === "lcu" ? "From client · " : ""}Updated {formatRelative(data.fetchedAt)}
                 </span>
                 <Button variant="ghost" size="sm" className="h-7 gap-1.5 px-2 text-xs" onClick={onRefresh} disabled={refreshing || state.status === "loading"}>
                   <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
                   {refreshing ? (state.progress ? `${state.progress.done}/${state.progress.total}` : "Refreshing") : "Refresh"}
                 </Button>
               </>
+            )}
+            {onLoadFromClient && tab !== "history" && tab !== "notes" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1.5 px-2 text-xs"
+                onClick={onLoadFromClient}
+                disabled={refreshing || state.status === "loading"}
+                title="Load the last 20 games from the League client — no API key needed, custom games included"
+              >
+                <MonitorCog className="h-3.5 w-3.5" />
+                From client
+              </Button>
             )}
           </div>
         </div>
@@ -184,6 +243,12 @@ export function AccountDetails({ account, state, onRefresh, onSaveNotes }: Accou
                     Longest win streak in range: <span className="font-medium text-foreground">{derived.bestStreak}</span>
                     {account.lastPlayedAt && <> · Last game {formatRelative(account.lastPlayedAt)}</>}
                   </p>
+                  {rangeLp.games > 0 && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Ranked LP in range: <span className={cn("font-medium", rangeLp.net > 0 ? "text-win" : rangeLp.net < 0 ? "text-loss" : "text-foreground")}>{formatSigned(rangeLp.net)}</span> over{" "}
+                      {pluralize(rangeLp.games, "game")} with known LP
+                    </p>
+                  )}
                 </section>
 
                 <section className="surface-muted p-4">
@@ -270,7 +335,7 @@ export function AccountDetails({ account, state, onRefresh, onSaveNotes }: Accou
           ) : matches.length === 0 ? (
             <EmptyState compact icon={Snowflake} title="No matches in range" description={scope === "ranked" ? "Switch to all queues to see normals and ARAMs." : "This account has not played recently."} />
           ) : (
-            <MatchList matches={matches} />
+            <MatchList matches={matches} lp={lpByMatch} />
           )}
         </TabsContent>
 
@@ -287,9 +352,11 @@ export function AccountDetails({ account, state, onRefresh, onSaveNotes }: Accou
             </ToggleGroup>
             <span className="text-xs text-muted-foreground">Recorded on every sync</span>
           </div>
+          {(history?.length ?? 0) >= 2 && <ProgressTiles className="mb-4" rank={progress.rank} economics={progress.eco} projection={progress.projection} winrate={progress.winrate} />}
           <Suspense fallback={<Skeleton className="h-[240px] rounded-xl" />}>
-            <LpChart history={(queue === "Solo" ? account.rankHistory : account.flexRankHistory) ?? []} queue={queue} />
+            <LpChart history={history ?? []} queue={queue} markers={progress.milestones} />
           </Suspense>
+          {(history?.length ?? 0) >= 2 && <MilestoneList className="mt-4" milestones={progress.milestones} />}
         </TabsContent>
 
         {/* ---------------------------------------------------------- notes */}

@@ -18,6 +18,14 @@ const API_CHANNELS = {
   decryptAccount: "decrypt:account",
   appQuit: "app:quit",
   appVersionGet: "app:version:get",
+  trayLogin: "app:tray-login",
+  // Queue autopilot
+  autopilotGet: "lol:autopilot:get",
+  autopilotSetSettings: "lol:autopilot:set-settings",
+  autopilotStart: "lol:autopilot:start",
+  autopilotStop: "lol:autopilot:stop",
+  autopilotQueues: "lol:autopilot:queues",
+  autopilotStatus: "lol:autopilot-status",
   clientRefresh: "lol:client:refresh",
   clientLogout: "lol:client:logout",
   clientStatusGet: "lol:client-status:get",
@@ -36,6 +44,32 @@ const API_CHANNELS = {
   accountsUpdate: "accounts:update",
   accountsDelete: "accounts:delete",
   accountsMigrate: "accounts:migrate-from-localstorage",
+  // League client (LCU) integration
+  lcuStatusGet: "lcu:status:get",
+  lcuStatus: "lcu:status",
+  lcuActivityGet: "lcu:activity:get",
+  lcuActivity: "lcu:activity",
+  lcuLiveGet: "lcu:live:get",
+  lcuLive: "lcu:live",
+  lcuGameEnded: "lcu:game-ended",
+  lcuLastGameGet: "lcu:last-game:get",
+  lcuSettingsGet: "lcu:settings:get",
+  lcuSettingsSet: "lcu:settings:set",
+  lcuSummonerLookup: "lcu:summoner:lookup",
+  lcuRankedStatsGet: "lcu:ranked-stats:get",
+  lcuMatchHistoryGet: "lcu:match-history:get",
+  lcuMasteryGet: "lcu:mastery:get",
+  lcuLobbyGameModes: "lcu:lobby:game-modes",
+  lcuLobbyCreateCustom: "lcu:lobby:create-custom",
+  lcuLobbyInvite: "lcu:lobby:invite",
+  lcuLobbyAnnounce: "lcu:lobby:announce",
+  lcuLobbyStartChampSelect: "lcu:lobby:start-champ-select",
+  lcuLobbyLeave: "lcu:lobby:leave",
+  // Custom game roster storage
+  customsGet: "customs:get",
+  customsSave: "customs:save",
+  lcuClientShow: "lcu:client:show",
+  lcuClientRestartUx: "lcu:client:restart-ux",
 };
 
 function subscribe(channel, callback) {
@@ -87,6 +121,28 @@ contextBridge.exposeInMainWorld("api", {
   },
   getAppVersion() {
     return ipcRenderer.invoke(API_CHANNELS.appVersionGet);
+  },
+  onTrayLogin(callback) {
+    return subscribe(API_CHANNELS.trayLogin, callback);
+  },
+  // Queue autopilot
+  getAutopilot() {
+    return ipcRenderer.invoke(API_CHANNELS.autopilotGet);
+  },
+  setAutopilotSettings(patch) {
+    return ipcRenderer.invoke(API_CHANNELS.autopilotSetSettings, patch);
+  },
+  startAutopilot(options) {
+    return ipcRenderer.invoke(API_CHANNELS.autopilotStart, options);
+  },
+  stopAutopilot() {
+    return ipcRenderer.invoke(API_CHANNELS.autopilotStop);
+  },
+  getAutopilotQueues() {
+    return ipcRenderer.invoke(API_CHANNELS.autopilotQueues);
+  },
+  onAutopilotStatus(callback) {
+    return subscribe(API_CHANNELS.autopilotStatus, callback);
   },
   refreshClient() {
     return ipcRenderer.invoke(API_CHANNELS.clientRefresh);
@@ -154,5 +210,78 @@ contextBridge.exposeInMainWorld("api", {
   },
   migrateAccountsFromLocalStorage(accounts) {
     return ipcRenderer.invoke(API_CHANNELS.accountsMigrate, accounts);
+  },
+  // League client (LCU) integration
+  getLcuStatus() {
+    return ipcRenderer.invoke(API_CHANNELS.lcuStatusGet);
+  },
+  onLcuStatus(callback) {
+    return subscribe(API_CHANNELS.lcuStatus, callback);
+  },
+  getLcuActivity() {
+    return ipcRenderer.invoke(API_CHANNELS.lcuActivityGet);
+  },
+  onLcuActivity(callback) {
+    return subscribe(API_CHANNELS.lcuActivity, callback);
+  },
+  getLcuLive() {
+    return ipcRenderer.invoke(API_CHANNELS.lcuLiveGet);
+  },
+  onLcuLive(callback) {
+    return subscribe(API_CHANNELS.lcuLive, callback);
+  },
+  onLcuGameEnded(callback) {
+    return subscribe(API_CHANNELS.lcuGameEnded, callback);
+  },
+  getLcuLastGame() {
+    return ipcRenderer.invoke(API_CHANNELS.lcuLastGameGet);
+  },
+  getLcuSettings() {
+    return ipcRenderer.invoke(API_CHANNELS.lcuSettingsGet);
+  },
+  setLcuSettings(patch) {
+    return ipcRenderer.invoke(API_CHANNELS.lcuSettingsSet, patch);
+  },
+  lcuLookupSummoner(payload) {
+    return ipcRenderer.invoke(API_CHANNELS.lcuSummonerLookup, payload);
+  },
+  lcuGetRankedStats(payload) {
+    return ipcRenderer.invoke(API_CHANNELS.lcuRankedStatsGet, payload);
+  },
+  lcuGetMatchHistory(payload) {
+    return ipcRenderer.invoke(API_CHANNELS.lcuMatchHistoryGet, payload);
+  },
+  lcuGetMastery(payload) {
+    return ipcRenderer.invoke(API_CHANNELS.lcuMasteryGet, payload);
+  },
+  lcuGetCustomGameModes() {
+    return ipcRenderer.invoke(API_CHANNELS.lcuLobbyGameModes);
+  },
+  lcuCreateCustomLobby(payload) {
+    return ipcRenderer.invoke(API_CHANNELS.lcuLobbyCreateCustom, payload);
+  },
+  lcuInviteToLobby(invitations) {
+    return ipcRenderer.invoke(API_CHANNELS.lcuLobbyInvite, invitations);
+  },
+  lcuAnnounceTeams(text) {
+    return ipcRenderer.invoke(API_CHANNELS.lcuLobbyAnnounce, text);
+  },
+  lcuStartChampSelect() {
+    return ipcRenderer.invoke(API_CHANNELS.lcuLobbyStartChampSelect);
+  },
+  lcuLeaveLobby() {
+    return ipcRenderer.invoke(API_CHANNELS.lcuLobbyLeave);
+  },
+  getCustoms() {
+    return ipcRenderer.invoke(API_CHANNELS.customsGet);
+  },
+  saveCustoms(state) {
+    return ipcRenderer.invoke(API_CHANNELS.customsSave, state);
+  },
+  lcuShowClient() {
+    return ipcRenderer.invoke(API_CHANNELS.lcuClientShow);
+  },
+  lcuRestartClientUx() {
+    return ipcRenderer.invoke(API_CHANNELS.lcuClientRestartUx);
   },
 });
