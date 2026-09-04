@@ -52,6 +52,10 @@ Interrogation de `https://api.github.com/repos/arkinalaera/summoner-vault/releas
 
 Pour cela le main process gagne un `setWindowOpenHandler` : les liens `http(s)` ouverts par le renderer partent vers `shell.openExternal` et la fenêtre Electron est refusée. Cela corrige aussi les liens existants vers developer.riotgames.com, qui ouvraient une fenêtre Electron nue.
 
+### 2.6 « Connect » depuis le tray
+
+Le menu contextuel de l'icône de zone de notification gagne un sous-menu **Connect ▸** avec une entrée par compte du coffre (« Main — Nasus Enjoyer#EUW (EUW) », triées par nom), entre « Open » et « Quit ». Choisir un compte affiche la fenêtre et déclenche la connexion en un clic existante — le main process n'envoie que l'identifiant du compte (`app:tray-login`), le renderer, qui détient déjà les identifiants déchiffrés, exécute `loginAccount`. Le sous-menu est désactivé avec un motif visible quand le coffre est vide ou quand le chemin du Riot Client n'est pas réglé ; il est reconstruit à chaque écriture du fichier des comptes et à chaque changement du chemin client. Le gabarit du menu est une fonction pure (`electron/services/tray-menu.cjs`), testée sans Electron.
+
 ## 3. Architecture
 
 | Unité | Responsabilité | Dépend de |
@@ -63,7 +67,8 @@ Pour cela le main process gagne un `setWindowOpenHandler` : les liens `http(s)` 
 | `src/components/stats/MatchList.tsx` | Pastille LP par match | `progress` |
 | `src/state/client-context.tsx` | État de la vérification de mise à jour | `updates` |
 | `src/state/accounts-context.tsx` | Annonce des changements de rang aux trois points d'entrée d'une synchro | `progress` |
-| `electron/main.cjs` | `setWindowOpenHandler` → navigateur système | — |
+| `electron/main.cjs` | `setWindowOpenHandler` → navigateur système ; `refreshTray()` | `tray-menu` |
+| `electron/services/tray-menu.cjs` | Gabarit pur du menu du tray | — |
 
 Les calculs restent dans `src/lib` et sont testés sans React ni Electron, conformément à la règle du dépôt.
 
@@ -127,6 +132,7 @@ Coût linéaire en nombre de snapshots et de parties ; recalculé par `useMemo` 
 | `src/lib/progress.test.ts` | attribution exacte, groupe, composition incohérente, remakes ignorés, filtre par file, retard de l'API, jalons (promotion, rétrogradation, decay, decay avec rétrogradation), économie, projection (normale, non-classé, apex, échantillon trop petit, winrate insuffisant), bilan du jour, changement de rang entre deux comptes |
 | `src/lib/rank-history.test.ts` | `wins`/`losses` ajoutés à `LpDelta` |
 | `src/lib/updates.test.ts` | comparaison de versions, lecture d'une release (préfixe `v`, pré-release, brouillon), `checkForUpdate` avec `fetch` factice : cache respecté, `force`, erreurs HTTP et réseau |
+| `electron/services/tray-menu.test.ts` | ordre Open / Connect / Quit, libellés et tri des comptes, rappel du compte cliqué, états désactivés (coffre vide, chemin client absent) |
 
 Vérification visuelle par `npm run build && npm run smoke` avec des données de démo alignées : le compte principal reçoit des snapshots placés trois minutes après chaque partie classée, une promotion, et un decay sur le smurf.
 
